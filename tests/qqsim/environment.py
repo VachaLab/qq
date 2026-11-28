@@ -110,13 +110,22 @@ import sys
 SOCKET = {socket!r}
 
 
+def cwd():
+    # a job may run commands after its working directory was removed;
+    # like a shell, fall back to the directory it remembers
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        return os.environ.get("PWD", "/")
+
+
 def main():
     name = os.path.basename(sys.argv[0])
     request = {{
         "kind": "command",
         "name": name,
         "argv": sys.argv[1:],
-        "cwd": os.getcwd(),
+        "cwd": cwd(),
         "env": dict(os.environ),
     }}
     try:
@@ -231,6 +240,9 @@ def isolated_env(
     }
     if qq_config:
         env["QQ_CONFIG"] = qq_config
+    # all machines of a cluster share a time zone, so jobs keep the one of the tests
+    if tz := os.environ.get("TZ"):
+        env["TZ"] = tz
     # let coverage measure qq processes started in this environment
     env.update({k: v for k, v in os.environ.items() if k.startswith("COVERAGE_")})
     return env
