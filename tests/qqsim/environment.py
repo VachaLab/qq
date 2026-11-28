@@ -231,6 +231,8 @@ def isolated_env(
     }
     if qq_config:
         env["QQ_CONFIG"] = qq_config
+    # let coverage measure qq processes started in this environment
+    env.update({k: v for k, v in os.environ.items() if k.startswith("COVERAGE_")})
     return env
 
 

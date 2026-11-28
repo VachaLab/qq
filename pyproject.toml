@@ -58,6 +58,10 @@ dev = [
 ]
 
 
+[tool.coverage.run]
+# measure qq processes started by tests, e.g. `qq run` inside jobs of the simulated batch system
+patch = ["subprocess"]
+
 [tool.setuptools_scm]
 write_to = "src/qq_lib/_version.py"
 version_scheme = "only-version"
