@@ -1090,6 +1090,10 @@ class BatchInterface[
             # allow Kerberos tickets, never ask for password, allow unknown hosts
             "ssh -o GSSAPIAuthentication=yes -o PasswordAuthentication=no -o StrictHostKeyChecking=no",
             "-rltD",
+            # TODO: eventually compare modification times to the nanosecond,
+            # so that a file changed within the same second is not taken for unchanged
+            # this requires rsync >= 3.1.3 and all storages storing timestamps in ns precision
+            # "--modify-window=-1",
         ]
         for file in relative_excluded:
             # anchor the pattern to the root of the transfer, otherwise rsync
@@ -1140,6 +1144,10 @@ class BatchInterface[
             # allow Kerberos tickets, never ask for password, allow unknown hosts
             "ssh -o GSSAPIAuthentication=yes -o PasswordAuthentication=no -o StrictHostKeyChecking=no",
             "-rltD",
+            # TODO: eventually compare modification times to the nanosecond,
+            # so that a file changed within the same second is not taken for unchanged
+            # this requires rsync >= 3.1.3 and all storages storing timestamps in ns precision
+            # "--modify-window=-1",
         ]
         for file in relative_included:
             # rsync does not descend into directories excluded by the final '*',
