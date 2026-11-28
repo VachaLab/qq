@@ -2,11 +2,13 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 import atexit
+import contextlib
 import logging
 import os
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -86,6 +88,9 @@ def qq_log(caplog: pytest.LogCaptureFixture):
 
     qq's loggers do not propagate to the root logger, so `caplog` alone does not see them.
     """
+    # the loggers of all modules exist once the command line interface is imported
+    import qq_lib.qq  # noqa: F401
+
     loggers = [
         logging.getLogger(name)
         for name in logging.root.manager.loggerDict
@@ -96,3 +101,55 @@ def qq_log(caplog: pytest.LogCaptureFixture):
     yield caplog
     for logger in loggers:
         logger.removeHandler(caplog.handler)
+
+
+@dataclass(frozen=True)
+class QQResult:
+    """The outcome of a qq command run by the `qq` fixture."""
+
+    exit_code: int
+    stdout: str
+    stderr: str
+    # log messages of qq as 'LEVEL message'
+    log: list[str]
+
+    def logged(self, text: str, level: str | None = None) -> bool:
+        """Whether a log message (of the given level) contains `text`."""
+        return any(
+            text in line and (level is None or line.startswith(f"{level} "))
+            for line in self.log
+        )
+
+
+@pytest.fixture
+def qq(qq_log: pytest.LogCaptureFixture):
+    """
+    Run a qq command in the current process, like `qq <args>` on the command line.
+
+    Use together with the `sim` fixture, which makes the simulated batch system the one
+    qq finds. Returns a `QQResult`; the output is plain text, 200 characters wide.
+    """
+    from click.testing import CliRunner
+
+    from qq_lib.qq import cli
+
+    def invoke(
+        *args: object, cwd: Path | None = None, input: str | None = None
+    ) -> QQResult:
+        start = len(qq_log.records)
+        with contextlib.chdir(cwd or Path.cwd()):
+            result = CliRunner().invoke(
+                cli,
+                [str(a) for a in args],
+                input=input,
+                env={"COLUMNS": "200", "NO_COLOR": "1"},
+                catch_exceptions=False,
+            )
+        return QQResult(
+            exit_code=result.exit_code,
+            stdout=result.stdout,
+            stderr=result.stderr,
+            log=[f"{r.levelname} {r.getMessage()}" for r in qq_log.records[start:]],
+        )
+
+    return invoke
