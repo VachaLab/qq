@@ -348,10 +348,6 @@ def test_lumi_job_knows_which_scratch_to_use(sim, job_dir, work_dir, scratch_typ
     assert job.walltime == 3600
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-013: without the configuration of Slurm, the defaults of qq are lost",
-)
 @pytest.mark.parametrize(
     ("qqsim_cluster", "batch", "queue"),
     [("slurm-it4i", SlurmIT4I, "qcpu"), ("slurm-lumi", SlurmLumi, "small")],

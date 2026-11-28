@@ -15,6 +15,7 @@
 - Values of qq directives on longer lose leading zeros.
 - `qq info` now wraps a node name that is too long to fit on one line instead of cutting it off.
 - `qq sync` can now fetch files in inner directories.
+- When the Slurm configuration cannot be read, qq's default resources are used properly.
 
 ### Internal changes
 

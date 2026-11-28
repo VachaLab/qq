@@ -649,8 +649,8 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
         )
 
         if result.returncode != 0:
-            logger.debug("Could not get server resources. Ignoring.")
-            return Resources()
+            logger.debug("Could not get server resources. Using the defaults of qq.")
+            return cls._get_default_resources()
 
         info = parse_slurm_dump_to_dictionary(result.stdout, "\n")
         server_resources = default_resources_from_dict(info)
