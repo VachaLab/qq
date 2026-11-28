@@ -187,3 +187,35 @@ def test_format_dir_not_shortened_at_exact_length(tmp_path):
     path = tmp_path / "jobs" / "abcd"
 
     assert format_dir(path, cwd=tmp_path / "jobs", max_length=4) == "abcd"
+
+
+def test_short_info_is_the_brief_info_and_deprecated():
+    informer = Informer(
+        Info(
+            batch_system=PBS,
+            qq_version="0.15.0",
+            username="user",
+            job_id="1.pbs1.qqsim",
+            job_name="job.sh",
+            script_name="job.sh",
+            queue="cpu",
+            job_type=JobType.STANDARD,
+            input_machine="frontend.qqsim",
+            input_dir=Path("/data/job"),
+            job_state=NaiveState.FINISHED,
+            submission_time=datetime(2026, 1, 1, 10, 0),
+            stdout_file="job.out",
+            stderr_file="job.err",
+            resources=Resources(nnodes=1, ncpus=1),
+            job_exit_code=0,
+        )
+    )
+    informer.set_batch_info(
+        PBSJob.from_dict("1.pbs1.qqsim", {"job_state": "F", "Exit_status": "0"})
+    )
+    presenter = Presenter(informer)
+
+    with pytest.warns(DeprecationWarning, match="use get_brief_info instead"):
+        short = presenter.get_short_info()  # ty: ignore[deprecated]
+
+    assert short == presenter.get_brief_info()

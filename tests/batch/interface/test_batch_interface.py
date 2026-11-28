@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from qqsim import default_pbs_cluster
 
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.batch.pbs import PBS
+from qq_lib.batch.interface import BatchInterface, BatchJobInterface
+from qq_lib.batch.pbs import PBS, PBSJob
 from qq_lib.batch.slurm import Slurm
 from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.batch.slurmlumi import SlurmLumi
@@ -110,3 +110,14 @@ def qqsim_cluster(request):
 @pytest.mark.usefixtures("sim")
 def test_shared_storage_is_detected(tmp_path, shared):
     assert BatchInterface.is_shared(tmp_path) is shared
+
+
+def test_jobs_are_sorted_by_their_ids_by_default():
+    # the backends sort jobs numerically; the default sorts the IDs as text
+    jobs: list[BatchJobInterface] = [
+        PBSJob.from_dict(job_id, {}) for job_id in ("9.a", "10.a", "2.a")
+    ]
+
+    BatchInterface.sort_jobs(jobs)
+
+    assert [job.get_id() for job in jobs] == ["10.a", "2.a", "9.a"]
