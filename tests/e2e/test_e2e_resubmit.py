@@ -9,6 +9,8 @@ runs the tests, so `input` and `working` cannot be told apart by where the next 
 was submitted from. Explicit hosts can.
 """
 
+import socket
+
 import pytest
 
 pytestmark = pytest.mark.e2e
@@ -35,7 +37,7 @@ def test_loop_job_is_resubmitted_from_this_machine(sim, qq, script, job_dir, hos
     qq("submit", "job.sh", *options, cwd=job_dir)
     sim.wait_until_idle()
 
-    assert [job.submit_host for job in sim.jobs()] == ["localhost"] * 3
+    assert [job.submit_host for job in sim.jobs()] == [socket.getfqdn()] * 3
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
 
 
@@ -56,7 +58,7 @@ def test_job_is_resubmitted_from_the_first_reachable_host(
     qq("submit", "job.sh", cwd=job_dir)
     sim.wait_until_idle()
 
-    assert [job.submit_host for job in sim.jobs()] == ["localhost", host]
+    assert [job.submit_host for job in sim.jobs()] == [socket.getfqdn(), host]
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
 
 

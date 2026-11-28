@@ -7,6 +7,7 @@ the input machine: the jobs themselves run with the configuration of the tests.
 """
 
 import os
+import socket
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,7 @@ def test_defaults_from_the_configuration(sim, cluster, qq, script, tmp_path):
     sim.wait_until_idle()
 
     # the next cycle was submitted from the host of the configuration
-    assert [job.submit_host for job in sim.jobs()] == ["localhost", host]
+    assert [job.submit_host for job in sim.jobs()] == [socket.getfqdn(), host]
     # the failed cycle was archived and transferred, as the configuration says
     assert (job_dir / "storage" / "job0003.dat").is_file()
     assert (job_dir / "out2.txt").read_text() == "2\n"
