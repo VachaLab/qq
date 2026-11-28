@@ -140,3 +140,21 @@ def test_several_jobs_are_synchronized(sim, qq, tmp_path):
     assert result.exit_code == 0
     assert (tmp_path / "a" / "out.txt").read_text() == "a\n"
     assert (tmp_path / "b" / "out.txt").read_text() == "b\n"
+
+
+def test_selected_file_in_a_subdirectory_is_fetched(sim, qq, job_dir):
+    write_script(
+        job_dir,
+        f"{PRODUCE}\necho d > sub/d.txt; mkdir sub/deeper; echo e > sub/deeper/e.txt\nexit 3",
+        "queue cpu",
+        "ncpus 1",
+    )
+    sim.wait_for(submitted_id(qq("submit", "job.sh", cwd=job_dir)), "F")
+
+    result = qq("sync", "-f", "sub/c.txt", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert (job_dir / "sub" / "c.txt").read_text() == "c\n"
+    # only the selected file is fetched, not the rest of its directory
+    assert files(job_dir / "sub") == {"c.txt"}
+    assert not (job_dir / "a.txt").exists()

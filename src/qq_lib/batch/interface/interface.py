@@ -1142,6 +1142,10 @@ class BatchInterface[
             "-rltD",
         ]
         for file in relative_included:
+            # rsync does not descend into directories excluded by the final '*',
+            # so the directories containing the file have to be included as well
+            for parent in reversed(file.parents[:-1]):
+                command.extend(["--include", f"{parent!s}/"])
             # if `file` is a file
             command.extend(["--include", str(file)])
             # if `file` is a directory

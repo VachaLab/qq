@@ -14,6 +14,7 @@
 - When the number of jobs cannot be collected for a Slurm partition, an error is raised instead of reporting 0 jobs.
 - Values of qq directives on longer lose leading zeros.
 - `qq info` now wraps a node name that is too long to fit on one line instead of cutting it off.
+- `qq sync` can now fetch files in inner directories.
 
 ### Internal changes
 

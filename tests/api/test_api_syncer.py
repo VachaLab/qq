@@ -53,10 +53,6 @@ def test_selected_files_are_fetched(sim, submit, job_dir):
     assert not (job_dir / "b.txt").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-011: selected files in subdirectories are not fetched",
-)
 def test_selected_file_in_a_subdirectory_is_fetched(sim, submit, job_dir):
     _job_with_results(sim, submit, job_dir, "failed")
 
