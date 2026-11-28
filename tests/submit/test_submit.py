@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from qqjob import files, info, job_env, submitted_id, submitted_ids, write_script
+from qqsim import default_pbs_cluster, default_slurm_cluster
 
 from qq_lib.batch.pbs import PBS
 from qq_lib.core.config import CFG
@@ -16,6 +17,14 @@ from qq_lib.properties.states import NaiveState
 from qq_lib.properties.transfer_mode import Success
 
 GB = 1024**2
+
+
+@pytest.fixture
+def qqsim_cluster(request):
+    """The default PBS cluster, or the Slurm cluster of the kind given as an indirect parameter."""
+    if kind := getattr(request, "param", None):
+        return default_slurm_cluster(kind)
+    return default_pbs_cluster()
 
 
 @pytest.fixture
@@ -463,3 +472,45 @@ def test_scripts_are_completed_in_the_shell(tmp_path):
     assert complete("run1/") == ["run1/job.sh"]
     assert complete("o") == ["other.txt"]
     assert complete("run*/j") == ["run1/job.sh", "run2/job.sh"]
+
+
+@pytest.mark.parametrize(
+    ("qqsim_cluster", "queue"),
+    [(None, "cpu"), ("slurm-it4i", "qcpu"), ("slurm-lumi", "small")],
+    indirect=["qqsim_cluster"],
+)
+@pytest.mark.parametrize(
+    ("args", "directives", "message"),
+    [
+        (["--ncpus", "0"], [], "Attribute 'ncpus' must be at least 1, not 0"),
+        ([], ["ncpus 0"], "Attribute 'ncpus' must be at least 1, not 0"),
+        (["--ncpus", "-2"], [], "Attribute 'ncpus' must be at least 1, not -2"),
+        (
+            ["--ncpus-per-node", "0"],
+            [],
+            "Attribute 'ncpus-per-node' must be at least 1, not 0",
+        ),
+        (
+            [],
+            ["ncpus-per-node 0"],
+            "Attribute 'ncpus-per-node' must be at least 1, not 0",
+        ),
+        # zero is refused even if another option would provide the cores
+        (
+            ["--ncpus", "0", "--ncpus-per-node", "4"],
+            [],
+            "Attribute 'ncpus' must be at least 1, not 0",
+        ),
+    ],
+)
+def test_job_without_cpus_is_refused(
+    sim, qq, job_dir, queue, args, directives, message
+):
+    write_script(job_dir, "", f"queue {queue}", "account proj-1", *directives)
+
+    result = qq("submit", *args, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(message, "ERROR")
+    assert sim.jobs() == []
+    assert not list(job_dir.glob("*.qqinfo"))

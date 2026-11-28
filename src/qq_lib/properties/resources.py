@@ -128,6 +128,11 @@ class Resources(HasCouplingMethods):
         if isinstance(ngpus_per_node, str):
             ngpus_per_node = int(ngpus_per_node)
 
+        # a job needs at least one CPU core
+        for name, value in (("ncpus", ncpus), ("ncpus-per-node", ncpus_per_node)):
+            if value is not None and value < 1:
+                raise QQError(f"Attribute '{name}' must be at least 1, not {value}")
+
         # set attributes
         self.nnodes = nnodes
         self.ncpus = ncpus

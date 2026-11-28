@@ -5,6 +5,7 @@
 ### Bug fixes
 
 - Jobs can now be submitted from directories containing a comma in their path.
+- Jobs not requesting CPUs are now properly rejected at submission.
 
 ### Internal changes
 

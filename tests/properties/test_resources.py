@@ -509,3 +509,26 @@ def test_resources_merge_resources_takes_props_from_first_resource_as_a_whole():
     merged = Resources.merge_resources(command_line, script)
 
     assert merged.props == {"gpu_cap": "sm_80"}
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"ncpus": 0}, "Attribute 'ncpus' must be at least 1, not 0"),
+        ({"ncpus": "0"}, "Attribute 'ncpus' must be at least 1, not 0"),
+        ({"ncpus": -4}, "Attribute 'ncpus' must be at least 1, not -4"),
+        ({"ncpus_per_node": 0}, "Attribute 'ncpus-per-node' must be at least 1, not 0"),
+        (
+            {"ncpus": 0, "ncpus_per_node": 4},
+            "Attribute 'ncpus' must be at least 1, not 0",
+        ),
+    ],
+)
+def test_job_without_cpus_is_refused(kwargs, message):
+    with pytest.raises(QQError, match=message):
+        Resources(**kwargs)
+
+
+@pytest.mark.parametrize("kwargs", [{"ncpus": 1}, {"ncpus_per_node": "1"}, {}])
+def test_job_with_cpus_is_accepted(kwargs):
+    Resources(**kwargs)
