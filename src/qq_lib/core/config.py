@@ -443,6 +443,8 @@ class SlurmIT4IOptions:
 
     # Number of attempts when preparing a working directory on scratch.
     scratch_dir_attempts: int = 3
+    # Directory containing the scratch directories of all projects.
+    scratch_root: str = "/scratch/project"
 
 
 @dataclass(frozen=True)
@@ -451,6 +453,8 @@ class SlurmLumiOptions:
 
     # Number of attempts when preparing a working directory on scratch.
     scratch_dir_attempts: int = 3
+    # Directory containing the scratch and flash storages.
+    scratch_root: str = "/"
 
 
 @dataclass(frozen=True)

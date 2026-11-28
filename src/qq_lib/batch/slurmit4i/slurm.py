@@ -52,8 +52,12 @@ class SlurmIT4I(Slurm):
                 user if attempt == 0 else f"{user}{attempt + 1}"
             )  # appended number is 2 for the second attempt
 
-            scratch = Path(
-                f"/scratch/project/{account.lower()}/{user_component}/qq-jobs/job_{job_id}"
+            scratch = (
+                Path(CFG.slurm_it4i_options.scratch_root)
+                / account.lower()
+                / user_component
+                / "qq-jobs"
+                / f"job_{job_id}"
             )
 
             try:

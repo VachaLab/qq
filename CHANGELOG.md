@@ -1,5 +1,7 @@
 ## Version 0.15.0
 
+- Scratch root on Karolina and LUMI is now configurable.
+
 ### Bug fixes
 
 - Jobs can now be submitted from directories containing a comma in their path.

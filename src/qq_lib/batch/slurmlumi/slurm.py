@@ -82,8 +82,13 @@ class SlurmLumi(SlurmIT4I):
                 user if attempt == 0 else f"{user}{attempt + 1}"
             )  # appended number is 2 for the second attempt
 
-            scratch = Path(
-                f"/{storage_type}/{account.lower()}/{user_component}/qq-jobs/job_{job_id}"
+            scratch = (
+                Path(CFG.slurm_lumi_options.scratch_root)
+                / storage_type
+                / account.lower()
+                / user_component
+                / "qq-jobs"
+                / f"job_{job_id}"
             )
             logger.debug(
                 f"Creating directory '{scratch!s}' on '{storage_type}' storage."
