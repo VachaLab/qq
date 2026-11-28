@@ -17,6 +17,7 @@ from qq_lib.core.config import CFG
 from qq_lib.info.informer import Informer
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 SHEBANG = f"#!/usr/bin/env -S {CFG.binary_name} run"
@@ -61,6 +62,13 @@ def submitted_id(result) -> str:
 def info(directory: Path, name: str = "job") -> Informer:
     """Read the qq info file of the job `name` in `directory`."""
     return Informer.from_file((directory / name).with_suffix(CFG.suffixes.qq_info))
+
+
+def work_dir(directory: Path, name: str = "job") -> Path:
+    """The working directory recorded in the info file of the job `name` in `directory`."""
+    path = info(directory, name).info.work_dir
+    assert path is not None, "the job has no working directory"
+    return path
 
 
 def job_env(path: Path) -> dict[str, str]:
@@ -111,14 +119,15 @@ def run_in_terminal(
     argv: list[str],
     env: dict[str, str],
     cwd: Path,
-    answers: dict[str, str],
+    answers: dict[str, str | Callable[[], str]],
     timeout: float = 20,
 ) -> tuple[int, str]:
     """
     Run a command in a pseudo-terminal, like a user at a keyboard.
 
     Whenever one of the keys of `answers` (e.g. a prompt) appears in the output,
-    the corresponding value is typed. Returns the exit code and the whole output
+    the corresponding value is typed; a callable is called first (to act on the
+    simulator, for example) and what it returns is typed. Returns the exit code and the whole output
     without terminal control sequences.
     """
     master, slave = pty.openpty()
@@ -133,7 +142,7 @@ def run_in_terminal(
     )
     os.close(slave)
     output = b""
-    answered = 0
+    answered = dict.fromkeys(answers, 0)
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -148,9 +157,10 @@ def run_in_terminal(
                 output += chunk
                 text = _ANSI.sub("", output.decode(errors="replace"))
                 for prompt, answer in answers.items():
-                    if text.count(prompt) > answered:
-                        os.write(master, answer.encode())
-                        answered += 1
+                    if text.count(prompt) > answered[prompt]:
+                        typed = str(answer() if callable(answer) else answer)
+                        os.write(master, typed.encode())
+                        answered[prompt] += 1
             elif process.poll() is not None:
                 break
         else:
