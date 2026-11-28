@@ -2,20 +2,14 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, patch
-
 import pytest
+from qqsim import default_pbs_cluster, default_slurm_cluster
 
 from qq_lib.batch.pbs import PBS
-from qq_lib.batch.slurm import Slurm
 from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.batch.slurmlumi import SlurmLumi
 from qq_lib.core.error import QQError
 from qq_lib.properties.depend import Depend, DependType, filter_dependencies
-
-if TYPE_CHECKING:
-    from qq_lib.batch.interface import AnyBatchClass
 
 
 @pytest.mark.parametrize(
@@ -240,133 +234,57 @@ def test_depend_to_str_all_depend_types():
         assert dep.to_str() == expected
 
 
-@pytest.fixture
-def batch_system() -> AnyBatchClass:
-    return cast("AnyBatchClass", MagicMock())
+@pytest.fixture(params=["pbs", "slurm-it4i", "slurm-lumi"])
+def qqsim_cluster(request):
+    if request.param == "pbs":
+        return default_pbs_cluster()
+    return default_slurm_cluster(request.param)
 
 
-def test_filter_dependencies_keeps_valid_jobs(batch_system):
-    batch_system.is_valid_dependency.return_value = True
-
-    deps = [Depend(type=DependType.AFTER_SUCCESS, jobs=["123"])]
-    result = filter_dependencies(batch_system, deps)
-
-    assert len(result) == 1
-    assert result[0].jobs == ["123"]
+BATCH_SYSTEMS = {"pbs": PBS, "slurm-it4i": SlurmIT4I, "slurm-lumi": SlurmLumi}
 
 
-def test_filter_dependencies_removes_missing_jobs(batch_system):
-    batch_system.is_valid_dependency.return_value = False
-
-    deps = [Depend(type=DependType.AFTER_SUCCESS, jobs=["123"])]
-    result = filter_dependencies(batch_system, deps)
-
-    assert result == []
-
-
-def test_filter_dependencies_removes_missing_jobs_from_multi_job_depend(batch_system):
-    batch_system.is_valid_dependency.side_effect = lambda jid: jid == "123"
-
-    deps = [Depend(type=DependType.AFTER_SUCCESS, jobs=["123", "456", "789"])]
-    result = filter_dependencies(batch_system, deps)
-
-    assert len(result) == 1
-    assert result[0].jobs == ["123"]
+def _submit(sim, directory, body: str) -> str:
+    """Submit a plain job directly to the simulated batch system and return its ID."""
+    script = directory / "job.sh"
+    script.write_text(f"#!/bin/bash\n{body}\n")
+    script.chmod(0o755)
+    if sim.cluster.kind == "pbs":
+        argv = ["qsub", "-q", "cpu", "job.sh"]
+    else:
+        queue = "qcpu" if sim.cluster.kind == "slurm-it4i" else "small"
+        argv = ["sbatch", "-A", "proj-1", "-p", queue, "job.sh"]
+    response = sim.command(argv[0], argv[1:], directory)
+    assert response.code == 0, response.stderr
+    return response.stdout.split()[-1]
 
 
-def test_filter_dependencies_drops_depend_entirely_when_all_jobs_missing(batch_system):
-    batch_system.is_valid_dependency.return_value = False
-
-    deps = [Depend(type=DependType.AFTER_SUCCESS, jobs=["123", "456"])]
-    result = filter_dependencies(batch_system, deps)
-
-    assert result == []
-
-
-def test_filter_dependencies_preserves_depend_type(batch_system):
-    batch_system.is_valid_dependency.return_value = True
-
+def test_dependencies_on_jobs_the_batch_system_does_not_track_are_dropped(
+    sim, tmp_path
+):
+    running = _submit(sim, tmp_path, "qqsim-barrier running")
+    finished = _submit(sim, tmp_path, "exit 0")
+    sim.wait_for_barrier("running")
+    sim.wait_for(finished, "F")
+    # the batch system forgets finished jobs
+    if sim.cluster.kind == "pbs":
+        sim.set_history_duration(0)
+    else:
+        sim.set_min_job_age(0)
     deps = [
-        Depend(type=DependType.AFTER_START, jobs=["1"]),
-        Depend(type=DependType.AFTER_FAILURE, jobs=["1"]),
-        Depend(type=DependType.AFTER_COMPLETION, jobs=["1"]),
-    ]
-    result = filter_dependencies(batch_system, deps)
-
-    assert [d.type for d in result] == [
-        DependType.AFTER_START,
-        DependType.AFTER_FAILURE,
-        DependType.AFTER_COMPLETION,
+        Depend(DependType.AFTER_SUCCESS, [running, finished, "999999"]),
+        Depend(DependType.AFTER_START, [running]),
+        Depend(DependType.AFTER_COMPLETION, [finished]),
     ]
 
+    result = filter_dependencies(BATCH_SYSTEMS[sim.cluster.kind], deps)
 
-def test_filter_dependencies_handles_multiple_depends(batch_system):
-    batch_system.is_valid_dependency.side_effect = lambda jid: jid == "1"
-
-    deps = [
-        Depend(type=DependType.AFTER_SUCCESS, jobs=["1"]),
-        Depend(type=DependType.AFTER_FAILURE, jobs=["2"]),
-        Depend(type=DependType.AFTER_COMPLETION, jobs=["1", "3"]),
+    assert result == [
+        Depend(DependType.AFTER_SUCCESS, [running]),
+        Depend(DependType.AFTER_START, [running]),
     ]
-    result = filter_dependencies(batch_system, deps)
-
-    assert len(result) == 2
-    assert result[0].type == DependType.AFTER_SUCCESS
-    assert result[0].jobs == ["1"]
-    assert result[1].type == DependType.AFTER_COMPLETION
-    assert result[1].jobs == ["1"]
+    sim.open_barrier("running")
 
 
-def test_filter_dependencies_empty_input(batch_system):
-    result = filter_dependencies(batch_system, [])
-
-    assert result == []
-    batch_system.is_valid_dependency.assert_not_called()
-
-
-_TRACKED_JOB_ID = "1"
-_SACCT_ROW = "|".join(["2", "account", "COMPLETED"] + ["x"] * 17)
-
-
-def _run_with_one_tracked_job(*args: Any, **kwargs: Any) -> MagicMock:
-    """
-    Fake `subprocess.run` for a batch system that only tracks job '1'.
-
-    Accounting (`sacct`) answers for every job, which mimics finished jobs
-    that slurmctld has already purged from memory.
-
-    Args:
-        *args: Ignored positional arguments of `subprocess.run`.
-        **kwargs: Keyword arguments of `subprocess.run`; `input` holds the command.
-
-    Returns:
-        A fake `CompletedProcess`.
-    """
-    _ = args
-    command: str = kwargs["input"]
-    if command.startswith("sacct"):
-        return MagicMock(returncode=0, stdout=_SACCT_ROW, stderr="")
-
-    if _TRACKED_JOB_ID in command.split():
-        return MagicMock(
-            returncode=0,
-            stdout=f"Job Id: {_TRACKED_JOB_ID}\n    job_state = R\n",
-            stderr="",
-        )
-
-    return MagicMock(returncode=1, stdout="", stderr="Unknown Job Id")
-
-
-@pytest.mark.parametrize("batch_class", [PBS, Slurm, SlurmIT4I, SlurmLumi])
-def test_filter_dependencies_keeps_only_jobs_tracked_by_batch_system(
-    batch_class: AnyBatchClass,
-) -> None:
-    deps = [
-        Depend(type=DependType.AFTER_SUCCESS, jobs=["1", "2"]),
-        Depend(type=DependType.AFTER_COMPLETION, jobs=["2"]),
-    ]
-
-    with patch("subprocess.run", side_effect=_run_with_one_tracked_job):
-        result = filter_dependencies(batch_class, deps)
-
-    assert result == [Depend(type=DependType.AFTER_SUCCESS, jobs=["1"])]
+def test_no_dependencies_are_filtered_to_none():
+    assert filter_dependencies(PBS, []) == []

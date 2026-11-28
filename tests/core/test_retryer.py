@@ -1,65 +1,50 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-from unittest.mock import MagicMock, patch
-
 import pytest
 
 from qq_lib.core.retryer import Retryer
 
 
-def test_retryer_success_first_try():
-    mock_func = MagicMock(return_value=42)
-    retryer = Retryer(mock_func, max_tries=5, wait_seconds=0.1)
+class Flaky:
+    """A function that fails a given number of times and then returns its arguments."""
 
-    result = retryer.run()
+    def __init__(self, failures: int):
+        self.failures = failures
+        self.calls = 0
 
-    assert result == 42
-    mock_func.assert_called_once()
-
-
-def test_retryer_retries_until_success():
-    mock_func = MagicMock(side_effect=[Exception("fail"), Exception("fail again"), 99])
-    retryer = Retryer(mock_func, max_tries=5, wait_seconds=0.1)
-
-    result = retryer.run()
-
-    assert result == 99
-    assert mock_func.call_count == 3
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise OSError(f"failure {self.calls}")
+        return args, kwargs
 
 
-def test_retryer_raises_after_max_tries():
-    mock_func = MagicMock(side_effect=Exception("persistent failure"))
-    retryer = Retryer(mock_func, max_tries=3, wait_seconds=0.1)
+def test_function_that_succeeds_is_called_once():
+    function = Flaky(failures=0)
 
-    with pytest.raises(Exception, match="persistent failure"):
-        retryer.run()
+    result = Retryer(function, 1, 2, x=5, max_tries=5, wait_seconds=0).run()
 
-    assert mock_func.call_count == 3
-
-
-def test_retryer_logs_warning_on_failure():
-    mock_func = MagicMock(side_effect=[Exception("fail"), 123])
-    retryer = Retryer(mock_func, max_tries=3, wait_seconds=0.1)
-
-    with patch("qq_lib.core.retryer.logger") as mock_logger:
-        result = retryer.run()
-
-    assert result == 123
-    # logger.warning was called once
-    assert mock_logger.warning.call_count == 1
-
-    # log message includes the exception text and attempt info
-    logged_message = mock_logger.warning.call_args[0][0]
-    assert "fail" in logged_message
-    assert "Attempting again in 0.1 seconds" in logged_message
+    assert result == ((1, 2), {"x": 5})
+    assert function.calls == 1
 
 
-def test_retryer_passes_args_and_kwargs():
-    mock_func = MagicMock(return_value="ok")
-    retryer = Retryer(mock_func, 1, 2, x=5, y=6, max_tries=2, wait_seconds=0.1)
+def test_function_is_retried_until_it_succeeds(qq_log):
+    function = Flaky(failures=2)
 
-    result = retryer.run()
+    Retryer(function, max_tries=5, wait_seconds=0.01).run()
 
-    assert result == "ok"
-    mock_func.assert_called_once_with(1, 2, x=5, y=6)
+    assert function.calls == 3
+    warnings = [r.getMessage() for r in qq_log.records if r.levelname == "WARNING"]
+    assert len(warnings) == 2
+    assert "failure 1" in warnings[0]
+    assert "Attempting again in 0.01 seconds" in warnings[0]
+
+
+def test_last_error_is_raised_after_the_last_try():
+    function = Flaky(failures=10)
+
+    with pytest.raises(OSError, match="failure 3"):
+        Retryer(function, max_tries=3, wait_seconds=0).run()
+
+    assert function.calls == 3
