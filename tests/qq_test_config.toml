@@ -1,4 +1,5 @@
-# qq configuration used by the test suite. It is loaded through QQ_CONFIG by tests/conftest.py.
+# qq configuration used by the test suite. tests/conftest.py adds the scratch roots of
+# IT4I and LUMI and loads the result through QQ_CONFIG.
 #
 # The production defaults wait minutes between retries and allow long timeouts. In tests,
 # a failing operation (e.g., a missing rsync) must fail quickly instead of waiting.

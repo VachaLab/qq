@@ -1,10 +1,12 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import atexit
 import logging
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,22 @@ if any(name == "qq_lib" or name.startswith("qq_lib.") for name in sys.modules):
         "qq_lib was imported before tests/conftest.py could select the test configuration"
     )
 
-TEST_CONFIG = Path(__file__).parent / "qq_test_config.toml"
+# the configuration used by tests: the settings in qq_test_config.toml plus the scratch
+# roots of IT4I and LUMI, which point into a temporary directory of this test session
+_SESSION_DIR = Path(tempfile.mkdtemp(prefix="qq-tests-"))
+atexit.register(shutil.rmtree, _SESSION_DIR, ignore_errors=True)
+SCRATCH_ROOT = _SESSION_DIR / "scratch"
+TEST_CONFIG = _SESSION_DIR / "qq_config.toml"
+TEST_CONFIG.write_text(
+    (Path(__file__).parent / "qq_test_config.toml").read_text()
+    + f"""
+[slurm_it4i_options]
+scratch_root = "{SCRATCH_ROOT / "it4i"}"
+
+[slurm_lumi_options]
+scratch_root = "{SCRATCH_ROOT / "lumi"}"
+"""
+)
 os.environ["QQ_CONFIG"] = str(TEST_CONFIG)
 
 # fixtures for tests using the simulated batch system (`sim`, `qqsim_cluster`)
