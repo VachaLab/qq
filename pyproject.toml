@@ -55,6 +55,7 @@ dev = [
     "ty>=0.0.104",
     "setuptools>=80.10.1",
     "shellcheck-py>=0.10",
+    "pytest-xdist>=3.8.0",
 ]
 
 

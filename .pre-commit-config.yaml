@@ -28,7 +28,7 @@ repos:
       - id: pytest
         name: pytest
         entry: uv
-        args: [run, pytest]
+        args: [run, pytest, -n, auto]
         language: system
         pass_filenames: false
         always_run: true

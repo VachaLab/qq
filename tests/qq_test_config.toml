@@ -3,10 +3,12 @@
 # The production defaults wait minutes between retries and allow long timeouts. In tests,
 # a failing operation (e.g., a missing rsync) must fail quickly instead of waiting.
 
+# the simulated batch system answers within milliseconds, so short timeouts are enough
+# and keep the tests of timeouts fast
 [timeouts]
 ssh = 5
-rsync = 30
-submit = 10
+rsync = 2
+submit = 2
 
 [runner]
 retry_wait = 0
@@ -21,3 +23,7 @@ retry_wait = 0.05
 
 [goer]
 wait_time = 0.1
+
+# output of jobs on the second simulated server is delivered through a frontend
+[batch_servers_options]
+known_output_hosts = { "pbs2.qqsim" = "frontend.qqsim" }
