@@ -10,8 +10,8 @@ import time
 import traceback
 from typing import TYPE_CHECKING, Any, cast
 
-from . import hosts, pbs
-from .core import CommandRecord, Core, SimError
+from . import hosts, pbs, slurm
+from .core import CommandRecord, Core, Flavor, SimError
 from .protocol import Request, Response
 
 if TYPE_CHECKING:
@@ -24,9 +24,20 @@ def command_handlers(kind: str) -> dict[str, Callable[[Core, Request], Response]
     handlers = hosts.handlers()
     if kind == "pbs":
         handlers |= pbs.handlers()
+    elif kind.startswith("slurm"):
+        handlers |= slurm.handlers(kind)
     else:
         raise SimError(f"unsupported cluster kind '{kind}'")
     return handlers
+
+
+def flavor(kind: str) -> Flavor:
+    """How jobs run on a cluster of the given kind."""
+    if kind == "pbs":
+        return pbs.PBSFlavor()
+    if kind.startswith("slurm"):
+        return slurm.SlurmFlavor()
+    raise SimError(f"unsupported cluster kind '{kind}'")
 
 
 def dispatch(

@@ -1,7 +1,7 @@
 """
 Command-line interface of the simulator.
 
-    qqsim shell [--cluster FILE] [--realistic]
+    qqsim shell [--kind pbs|slurm-it4i|slurm-lumi | --cluster FILE] [--realistic]
         Start a simulator and open a shell in which `qq` uses it. The simulator stops
         when the shell exits.
 
@@ -24,7 +24,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
-from .config import ClusterConfig, Timing, default_pbs_cluster
+from .config import ClusterConfig, Timing, default_pbs_cluster, default_slurm_cluster
 from .core import GATES, SimError
 from .simulator import TESTS_DIR, Simulator, send_control
 
@@ -56,6 +56,12 @@ def _parser() -> argparse.ArgumentParser:
     ):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--cluster", type=Path, help="TOML file describing the cluster")
+        p.add_argument(
+            "--kind",
+            choices=("pbs", "slurm-it4i", "slurm-lumi"),
+            default="pbs",
+            help="default cluster to simulate when --cluster is not given",
+        )
         p.add_argument(
             "--realistic", action="store_true", help="add delays like a real cluster"
         )
@@ -111,14 +117,30 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run_simulator(args: argparse.Namespace) -> int:
-    cluster = (
-        ClusterConfig.from_toml(args.cluster) if args.cluster else default_pbs_cluster()
-    )
+    if args.cluster:
+        cluster = ClusterConfig.from_toml(args.cluster)
+    elif args.kind == "pbs":
+        cluster = default_pbs_cluster()
+    else:
+        cluster = default_slurm_cluster(args.kind)
     if args.realistic:
         cluster = replace(cluster, timing=Timing.realistic())
     root = args.root or Path(tempfile.mkdtemp(prefix="qqsim-root-"))
+    root.mkdir(parents=True, exist_ok=True)
+    # working directories on IT4I and LUMI are created under the simulator's root
+    qq_config = root / "qq_config.toml"
+    qq_config.write_text(
+        Path(args.qq_config).read_text()
+        + f"""
+[slurm_it4i_options]
+scratch_root = "{root / "scratch" / "it4i"}"
 
-    with Simulator(cluster, root=root, qq_config=args.qq_config) as sim:
+[slurm_lumi_options]
+scratch_root = "{root / "scratch" / "lumi"}"
+"""
+    )
+
+    with Simulator(cluster, root=root, qq_config=str(qq_config)) as sim:
         servers = ", ".join(s.name for s in cluster.servers)
         print(
             f"qqsim: simulated {cluster.kind} cluster with servers {servers}; files in {root}"

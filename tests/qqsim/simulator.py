@@ -26,7 +26,7 @@ from . import environment
 from .config import ClusterConfig, default_pbs_cluster
 from .core import GATES, Core, Job, SimError
 from .protocol import Request, Response
-from .server import SocketServer, command_handlers, dispatch
+from .server import SocketServer, command_handlers, dispatch, flavor
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -68,6 +68,11 @@ class JobInfo:
     comment: str | None
     scratch_dir: str | None
     script_started: bool
+    # exit code of the script process (negative: killed by that signal), None if it did not run
+    returncode: int | None
+    # Slurm: account the job is charged to
+    account: str | None
+    cancelled: bool
 
     @property
     def ncpus(self) -> int:
@@ -106,6 +111,9 @@ class JobInfo:
             comment=job.comment,
             scratch_dir=str(job.scratch_dir) if job.scratch_dir else None,
             script_started=job.launched and job.process is not None,
+            returncode=job.returncode,
+            account=job.account,
+            cancelled=job.cancelled,
         )
 
 
@@ -187,7 +195,9 @@ class Simulator:
             )
             environment.check_isolation(self._env, paths.bin)
 
-            self._core = Core(self.cluster, paths.root, self._env)
+            self._core = Core(
+                self.cluster, paths.root, self._env, flavor(self.cluster.kind)
+            )
             self._core.start()
             self._server = SocketServer(
                 paths.socket, self._core, handlers, self.control
@@ -424,6 +434,24 @@ class Simulator:
     ) -> None:
         """Set the resource usage reported for a job."""
         self.core.set_usage(job_id, cpupercent, mem)
+
+    def add_step(
+        self,
+        job_id: str,
+        step: str,
+        state: str,
+        start: datetime,
+        end: datetime | None = None,
+    ) -> None:
+        """Record a job step (Slurm), as `srun` inside the job would create it."""
+        self.core.add_step(
+            job_id, {"id": step, "state": state, "start": start, "end": end}
+        )
+
+    def set_min_job_age(self, seconds: float) -> None:
+        """Slurm: how long scontrol keeps reporting finished jobs (MinJobAge)."""
+        with self.core.lock:
+            self.core.min_job_age = seconds
 
     def set_history_duration(self, seconds: float | None) -> None:
         """Forget finished jobs after `seconds` (None keeps them forever)."""

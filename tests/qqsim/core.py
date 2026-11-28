@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from .units import parse_size_kb
 
@@ -133,7 +133,18 @@ class Job:
     started_at: float = 0.0
     exited_at: float = 0.0
     exec_nodes: list[tuple[Node, dict[str, Any]]] = field(default_factory=list)
-    exit_status: int | None = None
+    # exit code of the script as returned by the process (negative: killed by a signal)
+    returncode: int | None = None
+    # the job was deleted by a user (qdel, scancel)
+    cancelled: bool = False
+    # a node of the job went down while it was running
+    node_failed: bool = False
+    # account the job is charged to (Slurm)
+    account: str | None = None
+    # attributes specific to a batch system flavor
+    extra: dict[str, Any] = field(default_factory=dict)
+    # job steps (Slurm), dictionaries with "id", "state", "start" and "end"
+    steps: list[dict[str, Any]] = field(default_factory=list)
     process: subprocess.Popen[bytes] | None = None
     launched: bool = False
     # the script has exited (or could not be started)
@@ -150,7 +161,18 @@ class Job:
 
     @property
     def id(self) -> str:
+        if self.server.plain_job_ids:
+            return str(self.seq)
         return f"{self.seq}.{self.server.name}"
+
+    @property
+    def exit_status(self) -> int | None:
+        """Exit status as PBS reports it: 256 + N for a script killed by signal N."""
+        if self.walltime_exceeded and self.returncode is not None:
+            return EXIT_WALLTIME
+        if self.returncode is None:
+            return None
+        return 256 - self.returncode if self.returncode < 0 else self.returncode
 
     def total(self, resource: str) -> int:
         return sum(int(c.get(resource, 0)) for c in self.chunks)
@@ -166,6 +188,8 @@ class Server:
     jobs: dict[int, Job] = field(default_factory=dict)
     next_seq: int = 1
     reachable: bool = True
+    # Slurm job ids are plain numbers, PBS job ids include the server
+    plain_job_ids: bool = False
 
     @property
     def name(self) -> str:
@@ -195,6 +219,32 @@ class _Failure:
     delay: float
 
 
+class Flavor(Protocol):
+    """What differs between the simulated batch systems when jobs run."""
+
+    plain_job_ids: bool
+
+    def job_environment(self, core: Core, job: Job) -> dict[str, str]:
+        """Variables set by the batch system for the job script (added to the base environment)."""
+        ...
+
+    def job_cwd(self, core: Core, job: Job) -> str:
+        """Directory in which the job script starts."""
+        ...
+
+    def open_output(self, core: Core, job: Job) -> tuple[IO[bytes], IO[bytes]]:
+        """Open the files receiving standard output and standard error of the script."""
+        ...
+
+    def deliver_output(self, core: Core, job: Job) -> None:
+        """Move the output of the script to its destination after the job completes."""
+        ...
+
+    def unsatisfiable_dependency(self, core: Core, job: Job, dependency: str) -> None:
+        """Handle a held job whose dependency can never be satisfied."""
+        ...
+
+
 class Core:
     """The simulated batch system."""
 
@@ -203,8 +253,10 @@ class Core:
         cluster: ClusterConfig,
         root: Path,
         base_env: dict[str, str],
+        flavor: Flavor,
     ):
         self.cluster = cluster
+        self.flavor = flavor
         self.timing: Timing = cluster.timing
         self.root = root
         self.base_env = base_env
@@ -221,6 +273,7 @@ class Core:
                     )
                     for n in s.nodes
                 },
+                plain_job_ids=flavor.plain_job_ids,
             )
         self.paused: set[str] = set()
         self.released: set[tuple[str, str]] = set()
@@ -231,6 +284,8 @@ class Core:
         self.events: list[tuple[float, str, str]] = []
         self.failures: dict[str, list[_Failure]] = {}
         self.history_duration: float | None = None
+        # Slurm: seconds for which scontrol still knows finished jobs (MinJobAge)
+        self.min_job_age: float = 300.0
         self._stopping = threading.Event()
         self._thread = threading.Thread(
             target=self._loop, name="qqsim-scheduler", daemon=True
@@ -368,6 +423,7 @@ class Core:
                 for job in self.all_jobs():
                     if job.state in "RE" and any(n is node for n, _ in job.exec_nodes):
                         self.log_event(job.id, f"node {node.name} went {state}")
+                        job.node_failed = True
                         self._kill(job, signal.SIGKILL)
             self.changed.notify_all()
 
@@ -445,15 +501,28 @@ class Core:
         """Delete a job the way `qdel` does. The caller checks that the job is not finished."""
         with self.lock:
             self.log_event(job.id, "deleted" + (" (forced)" if force else ""))
+            job.cancelled = True
             if job.state in "QH" or (job.state == "R" and not job.launched):
                 job.comment = "Job deleted by user"
-                self._complete(job)
+                self.complete(job)
             elif force:
                 self._kill(job, signal.SIGKILL)
                 job.comment = "Job deleted by user"
             else:
                 self._kill(job, signal.SIGTERM)
             self.changed.notify_all()
+
+    def send_signal(self, job: Job, sig: signal.Signals) -> None:
+        """Send a signal to the processes of a running job, without cancelling it."""
+        with self.lock:
+            if job.process is None or job.process.poll() is not None:
+                return
+            self.log_event(job.id, f"sent {sig.name} without cancelling")
+            _signal_group(job.process, sig)
+
+    def add_step(self, job_id: str, step: dict[str, Any]) -> None:
+        with self.lock:
+            self.require_job(job_id).steps.append(step)
 
     def expire_walltime(self, job_id: str) -> None:
         with self.lock:
@@ -517,7 +586,7 @@ class Core:
                     if wait > 0:
                         next_wake = min(next_wake, wait)
                     elif self.gate_open(job, "complete"):
-                        self._complete(job)
+                        self.complete(job)
 
         self._purge_history(now)
         # wake up everybody waiting for a state change
@@ -543,13 +612,11 @@ class Core:
             if outcome is True:
                 self.log_event(job.id, "dependencies satisfied")
                 self._make_queued(job)
-            elif outcome is False:
-                job.comment = (
-                    "Job deleted as result of dependency on job "
-                    + self._failed_dependency(job)
+            elif outcome is False and not job.extra.get("never_satisfied"):
+                job.extra["never_satisfied"] = True
+                self.flavor.unsatisfiable_dependency(
+                    self, job, self._failed_dependency(job)
                 )
-                self.log_event(job.id, "deleted because of a dependency")
-                self._complete(job)
 
     def _dependency_outcome(self, job: Job) -> bool | None:
         """True if all dependencies are satisfied, False if one can never be, None if undecided."""
@@ -638,35 +705,9 @@ class Core:
     def _launch(self, job: Job) -> None:
         """Start the job script on the main node."""
         job.launched = True
-        spool = job.script.parent
-        main_node = job.exec_nodes[0][0]
         env = dict(self.base_env)
-        env.update(job.origin)
-        env.update(job.variables)
-        env.update(
-            {
-                "PBS_JOBID": job.id,
-                "PBS_JOBNAME": job.name,
-                "PBS_QUEUE": job.queue,
-                "PBS_ENVIRONMENT": "PBS_BATCH",
-                "PBS_NODEFILE": str(self._write_nodefile(job)),
-                "PBS_O_QUEUE": job.origin.get("PBS_O_QUEUE", job.queue),
-                "TMPDIR": str(self.root / "tmp"),
-                "HOME": str(self.root / "home"),
-            }
-        )
-        if any(_uses_scratch(c) for c in job.chunks):
-            job.scratch_dir = (
-                self.root / "scratch" / main_node.name / job.owner / f"job_{job.id}"
-            )
-            job.scratch_dir.mkdir(parents=True, exist_ok=True)
-            env["SCRATCHDIR"] = str(job.scratch_dir)
-
-        out = (spool / f"{job.seq}.OU").open("wb")
-        err = out if job.join == "oe" else (spool / f"{job.seq}.ER").open("wb")
-        if job.join == "eo":
-            out.close()
-            out = err
+        env.update(self.flavor.job_environment(self, job))
+        out, err = self.flavor.open_output(self, job)
         command = [str(job.script)]
         if not job.script.read_bytes().startswith(b"#!"):
             command = [
@@ -676,7 +717,7 @@ class Core:
         try:
             job.process = subprocess.Popen(
                 command,
-                cwd=env["HOME"],
+                cwd=self.flavor.job_cwd(self, job),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=out,
@@ -696,31 +737,23 @@ class Core:
             target=self._watch, args=(job, job.process), daemon=True
         ).start()
 
-    def _write_nodefile(self, job: Job) -> Path:
-        path = job.script.parent / f"{job.seq}.nodes"
-        lines = []
-        for node, chunk in job.exec_nodes:
-            lines.extend([node.fqdn] * max(1, int(chunk.get("mpiprocs", 1))))
-        path.write_text("\n".join(lines) + "\n")
-        return path
-
     def _watch(self, job: Job, process: subprocess.Popen[bytes]) -> None:
         returncode = process.wait()
         with self.lock:
-            # PBS reports a job killed by signal N as 256 + N
-            self._script_exited(job, 256 - returncode if returncode < 0 else returncode)
+            self._script_exited(job, returncode)
 
-    def _script_exited(self, job: Job, exit_status: int) -> None:
-        job.exit_status = EXIT_WALLTIME if job.walltime_exceeded else exit_status
+    def _script_exited(self, job: Job, returncode: int) -> None:
+        job.returncode = returncode
         job.state = "E"
         job.script_done = True
         job.kill_deadline = None
         job.exited_at = time.monotonic()
         job.mtime = datetime.now()
-        self.log_event(job.id, f"script exited with {job.exit_status}")
+        self.log_event(job.id, f"script exited with {returncode}")
         self.changed.notify_all()
 
-    def _complete(self, job: Job) -> None:
+    def complete(self, job: Job) -> None:
+        """Finish a job: free its resources and mark it as finished."""
         for node, chunk in job.exec_nodes:
             for res in COUNT_RESOURCES + SIZE_RESOURCES:
                 if res in chunk:
@@ -728,7 +761,7 @@ class Core:
             if job.id in node.jobs:
                 node.jobs.remove(job.id)
         if job.launched:
-            self._deliver_output(job)
+            self.flavor.deliver_output(self, job)
         job.state = "F"
         job.kill_deadline = None
         job.obittime = datetime.now()
@@ -737,28 +770,6 @@ class Core:
         self.log_event(job.id, "completed")
         self._resolve_dependencies()
         self.changed.notify_all()
-
-    def _deliver_output(self, job: Job) -> None:
-        spool = job.script.parent
-        targets = []
-        if job.join == "eo":
-            targets.append((spool / f"{job.seq}.ER", job.error_path))
-        elif job.join == "oe":
-            targets.append((spool / f"{job.seq}.OU", job.output_path))
-        else:
-            targets.append((spool / f"{job.seq}.OU", job.output_path))
-            targets.append((spool / f"{job.seq}.ER", job.error_path))
-        for source, destination in targets:
-            host, _, path = destination.rpartition(":")
-            if host and host not in self.known_hosts():
-                self.log_event(
-                    job.id, f"could not deliver output to unknown host '{host}'"
-                )
-                continue
-            try:
-                shutil.copyfile(source, path)
-            except OSError as e:
-                self.log_event(job.id, f"could not deliver output to '{path}': {e}")
 
 
 def _check_gate(point: str) -> None:
@@ -771,7 +782,7 @@ def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None
         os.killpg(process.pid, sig)
 
 
-def _uses_scratch(chunk: dict[str, Any]) -> bool:
+def uses_scratch(chunk: dict[str, Any]) -> bool:
     return any(k.startswith("scratch_") for k in chunk)
 
 

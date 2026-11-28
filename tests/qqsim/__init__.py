@@ -27,6 +27,7 @@ from .config import (
     ServerConfig,
     Timing,
     default_pbs_cluster,
+    default_slurm_cluster,
 )
 from .core import GATES, SimError
 from .simulator import JobInfo, Simulator, send_control
@@ -42,5 +43,6 @@ __all__ = [
     "Simulator",
     "Timing",
     "default_pbs_cluster",
+    "default_slurm_cluster",
     "send_control",
 ]

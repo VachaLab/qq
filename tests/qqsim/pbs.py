@@ -18,7 +18,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .core import COUNT_RESOURCES, SIZE_RESOURCES, Core, Job, Node, Queue, Server
+from .core import (
+    COUNT_RESOURCES,
+    SIZE_RESOURCES,
+    Core,
+    Job,
+    Node,
+    Queue,
+    Server,
+    uses_scratch,
+)
 from .protocol import Request, Response
 from .units import (
     format_duration,
@@ -30,6 +39,7 @@ from .units import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import IO
 
 PBS_VERSION = "2024.1.0"
 DEPENDENCY_TYPES = ("after", "afterok", "afternotok", "afterany")
@@ -53,6 +63,92 @@ class _Rejected(Exception):
     def __init__(self, message: str, code: int = 1):
         super().__init__(message)
         self.code = code
+
+
+class PBSFlavor:
+    """How PBS Pro runs jobs: environment, output delivery and dependencies."""
+
+    plain_job_ids = False
+
+    def job_environment(self, core: Core, job: Job) -> dict[str, str]:
+        env = dict(job.origin)
+        env.update(job.variables)
+        env.update(
+            {
+                "PBS_JOBID": job.id,
+                "PBS_JOBNAME": job.name,
+                "PBS_QUEUE": job.queue,
+                "PBS_ENVIRONMENT": "PBS_BATCH",
+                "PBS_NODEFILE": str(_write_nodefile(job)),
+                "PBS_O_QUEUE": job.origin.get("PBS_O_QUEUE", job.queue),
+                "TMPDIR": str(core.root / "tmp"),
+                "HOME": str(core.root / "home"),
+            }
+        )
+        if any(uses_scratch(c) for c in job.chunks):
+            # Metacentrum-style scratch directory allocated by the batch system
+            main_node = job.exec_nodes[0][0]
+            job.scratch_dir = (
+                core.root / "scratch" / main_node.name / job.owner / f"job_{job.id}"
+            )
+            job.scratch_dir.mkdir(parents=True, exist_ok=True)
+            env["SCRATCHDIR"] = str(job.scratch_dir)
+        return env
+
+    def job_cwd(self, core: Core, job: Job) -> str:
+        _ = job
+        return str(core.root / "home")
+
+    def open_output(self, core: Core, job: Job) -> tuple[IO[bytes], IO[bytes]]:
+        _ = core
+        # PBS writes the output into its spool and delivers it when the job ends
+        spool = job.script.parent
+        if job.join == "oe":
+            out = (spool / f"{job.seq}.OU").open("wb")
+            return out, out
+        if job.join == "eo":
+            err = (spool / f"{job.seq}.ER").open("wb")
+            return err, err
+        return (spool / f"{job.seq}.OU").open("wb"), (spool / f"{job.seq}.ER").open(
+            "wb"
+        )
+
+    def deliver_output(self, core: Core, job: Job) -> None:
+        spool = job.script.parent
+        targets = []
+        if job.join == "eo":
+            targets.append((spool / f"{job.seq}.ER", job.error_path))
+        elif job.join == "oe":
+            targets.append((spool / f"{job.seq}.OU", job.output_path))
+        else:
+            targets.append((spool / f"{job.seq}.OU", job.output_path))
+            targets.append((spool / f"{job.seq}.ER", job.error_path))
+        for source, destination in targets:
+            host, _, path = destination.rpartition(":")
+            if host and host not in core.known_hosts():
+                core.log_event(
+                    job.id, f"could not deliver output to unknown host '{host}'"
+                )
+                continue
+            try:
+                shutil.copyfile(source, path)
+            except OSError as e:
+                core.log_event(job.id, f"could not deliver output to '{path}': {e}")
+
+    def unsatisfiable_dependency(self, core: Core, job: Job, dependency: str) -> None:
+        # PBS deletes a job whose dependency can never be satisfied
+        job.comment = f"Job deleted as result of dependency on job {dependency}"
+        core.log_event(job.id, "deleted because of a dependency")
+        core.complete(job)
+
+
+def _write_nodefile(job: Job) -> Path:
+    path = job.script.parent / f"{job.seq}.nodes"
+    lines = []
+    for node, chunk in job.exec_nodes:
+        lines.extend([node.fqdn] * max(1, int(chunk.get("mpiprocs", 1))))
+    path.write_text("\n".join(lines) + "\n")
+    return path
 
 
 def handlers() -> dict[str, Callable[[Core, Request], Response]]:

@@ -37,9 +37,11 @@ class NodeConfig:
     properties: list[str] = field(default_factory=list)
     # if set, only jobs from this queue can run on the node
     queue: str | None = None
-    # PBS node state: free, down, offline
+    # node state: free, down, offline (PBS) or drain (Slurm)
     state: str = "free"
     comment: str | None = None
+    # hardware threads per CPU core; Slurm on LUMI counts every thread as a CPU
+    threads_per_core: int = 1
 
 
 @dataclass
@@ -64,6 +66,8 @@ class QueueConfig:
     destinations: list[str] = field(default_factory=list)
     from_route_only: bool = False
     comment: str | None = None
+    # Slurm: raw partition attributes overriding the generated ones (e.g. AllowAccounts)
+    extra: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -105,18 +109,45 @@ class Timing:
         return cls(queue_delay=3.0, start_delay=2.0, end_delay=2.0, kill_delay=10.0)
 
 
+# kinds of simulated clusters
+KINDS = ("pbs", "slurm", "slurm-it4i", "slurm-lumi")
+
+
 @dataclass
 class ClusterConfig:
     """A complete simulated cluster."""
 
     servers: list[ServerConfig]
-    # batch system flavor; only "pbs" is supported for now
+    # batch system: "pbs", "slurm", "slurm-it4i" (Karolina) or "slurm-lumi"
     kind: str = "pbs"
     # directories treated as shared storage (`df -l` fails for them)
     shared_roots: list[str] = field(default_factory=lambda: ["/"])
     # hosts reachable over ssh in addition to the nodes and the local machine
     extra_hosts: list[str] = field(default_factory=list)
     timing: Timing = field(default_factory=Timing.fast)
+    # Slurm: accounts and QOS of users ("*" applies to every user)
+    accounts: dict[str, list[str]] = field(default_factory=lambda: {"*": ["proj-1"]})
+    qos: dict[str, list[str]] = field(default_factory=lambda: {"*": ["normal"]})
+    # Slurm: jobs must name an account
+    require_account: bool = False
+    # Slurm: default memory per CPU in MB from slurm.conf (None: UNLIMITED)
+    def_mem_per_cpu: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in KINDS:
+            raise ValueError(
+                f"unknown cluster kind '{self.kind}', expected one of {KINDS}"
+            )
+
+    @property
+    def is_slurm(self) -> bool:
+        return self.kind.startswith("slurm")
+
+    def accounts_of(self, user: str) -> list[str]:
+        return self.accounts.get(user, self.accounts.get("*", []))
+
+    def qos_of(self, user: str) -> list[str]:
+        return self.qos.get(user, self.qos.get("*", []))
 
     @property
     def default_server(self) -> ServerConfig:
@@ -155,12 +186,18 @@ class ClusterConfig:
             )
             for s in data["servers"]
         ]
+        options = {
+            k: data[k]
+            for k in ("accounts", "qos", "require_account", "def_mem_per_cpu")
+            if k in data
+        }
         return cls(
             servers=servers,
             kind=data.get("kind", "pbs"),
             shared_roots=data.get("shared_roots", ["/"]),
             extra_hosts=data.get("extra_hosts", []),
             timing=_build(Timing, data.get("timing", {})),
+            **options,
         )
 
     @classmethod
@@ -242,4 +279,98 @@ def default_pbs_cluster() -> ClusterConfig:
             ),
         ],
         extra_hosts=["frontend.qqsim"],
+    )
+
+
+def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
+    """
+    A small Slurm cluster used by default for Slurm tests.
+
+    For "slurm-it4i" (Karolina-like): partitions `qcpu`, `qcpu_long` and `qgpu`, CPU nodes
+    `cn1` to `cn3` and a GPU node `acn1` reserved for `qgpu`. For "slurm-lumi": partitions
+    `small`, `standard` and `small-g`, nodes counting two hardware threads per core.
+    Jobs must name an account (`proj-1` for every user).
+    """
+    if kind == "slurm-lumi":
+        queues = [
+            QueueConfig(
+                name="small",
+                priority=1,
+                max_walltime="72:00:00",
+                max_nodes=4,
+                defaults={"walltime": "01:00:00", "mem_per_cpu": "1000"},
+            ),
+            QueueConfig(
+                name="standard",
+                priority=1,
+                max_walltime="48:00:00",
+                defaults={"walltime": "00:15:00"},
+            ),
+            QueueConfig(name="small-g", priority=1, max_walltime="72:00:00"),
+        ]
+        nodes = [
+            NodeConfig(
+                name=f"nid00{i}",
+                ncpus=8,
+                mem="32gb",
+                scratch_local=None,
+                threads_per_core=2,
+            )
+            for i in (1, 2, 3)
+        ] + [
+            NodeConfig(
+                name="nid005",
+                ncpus=8,
+                mem="64gb",
+                ngpus=4,
+                scratch_local=None,
+                threads_per_core=2,
+                queue="small-g",
+                properties=["mi250"],
+            ),
+        ]
+        name = "lumi.qqsim"
+    else:
+        queues = [
+            QueueConfig(
+                name="qcpu",
+                priority=1,
+                max_walltime="48:00:00",
+                defaults={"walltime": "24:00:00"},
+            ),
+            QueueConfig(
+                name="qcpu_long", priority=1, max_walltime="144:00:00", max_nodes=2
+            ),
+            QueueConfig(name="qgpu", priority=2, max_walltime="48:00:00"),
+        ]
+        nodes = [
+            NodeConfig(
+                name=f"cn{i}",
+                ncpus=16,
+                mem="64gb",
+                scratch_local=None,
+                properties=["amd"],
+            )
+            for i in (1, 2, 3)
+        ] + [
+            NodeConfig(
+                name="acn1",
+                ncpus=16,
+                mem="128gb",
+                ngpus=8,
+                scratch_local=None,
+                queue="qgpu",
+                properties=["amd", "a100"],
+            ),
+        ]
+        name = "karolina.qqsim"
+    return ClusterConfig(
+        kind=kind,
+        servers=[
+            ServerConfig(
+                name=name, queues=queues, nodes=nodes, default_queue=queues[0].name
+            )
+        ],
+        require_account=kind != "slurm",
+        def_mem_per_cpu=1000,
     )
