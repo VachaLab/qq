@@ -445,7 +445,8 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
         Returns:
             The scancel command sending SIGKILL.
         """
-        return f"scancel --signal=KILL {job_id}"
+        # without --full, the signal only reaches the job steps, not the batch script
+        return f"scancel --signal=KILL --full {job_id}"
 
     @classmethod
     def _translate_submit(

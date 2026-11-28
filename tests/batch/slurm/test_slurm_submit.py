@@ -249,10 +249,6 @@ def test_job_kill_cancels_the_job(sim, sbatch):
     assert job.cancelled
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-004: scancel --signal=KILL signals only the job steps, not the batch script",
-)
 def test_job_kill_force_kills_the_batch_script(sim, sbatch):
     job_id = sbatch("wait.sh")
     sim.wait_for_barrier("wait")
