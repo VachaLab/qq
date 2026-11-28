@@ -399,6 +399,13 @@ class Core:
                 _Failure(times, exit_code, stderr, delay)
             )
 
+    def clear_failures(self, command: str | None = None) -> None:
+        with self.lock:
+            if command is None:
+                self.failures.clear()
+            else:
+                self.failures.pop(command, None)
+
     def take_failure(self, command: str) -> _Failure | None:
         with self.lock:
             planned = self.failures.get(command, [])

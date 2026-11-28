@@ -406,6 +406,10 @@ class Simulator:
         """Make the next `times` invocations of a simulated command fail."""
         self.core.add_failure(command, times, exit_code, stderr, 0.0)
 
+    def clear_failures(self, command: str | None = None) -> None:
+        """Forget the planned failures and delays of a command (or of all commands)."""
+        self.core.clear_failures(command)
+
     def hang(self, command: str, seconds: float, times: int = 1) -> None:
         """Delay the next `times` invocations of a simulated command by `seconds`."""
         self.core.add_failure(command, times, None, "", seconds)
