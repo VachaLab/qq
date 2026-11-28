@@ -16,10 +16,11 @@ from qq_lib.core.error import QQError
 from qq_lib.properties.depend import Depend, DependType
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.resources import Resources
 from qq_lib.properties.resubmit_host import ExplicitHost, InputHost
 from qq_lib.properties.states import RealState
 from qq_lib.properties.transfer_mode import Always, ExitCode
-from qq_lib.submit import SubmitterFactory
+from qq_lib.submit import Submitter, SubmitterFactory
 
 
 def _submit_command(kind: str) -> str:
@@ -125,6 +126,27 @@ def test_standard_job_does_not_continue_a_loop(sim, directives, job_dir):
 
     # a script would refuse to submit the job again into a directory with runtime files
     assert not SubmitterFactory(script).make_submitter().continues_loop()
+
+
+@pytest.mark.usefixtures("sim")
+def test_unreadable_info_file_does_not_continue_a_loop(directives, job_dir):
+    script = write_script(job_dir, "", *directives, "job-type loop", "loop-end 2")
+    (job_dir / "job+0001.qqinfo").write_text("not: [an info file")
+
+    assert not SubmitterFactory(script).make_submitter().continues_loop()
+
+
+@pytest.mark.usefixtures("sim")
+def test_submitter_needs_an_existing_script(job_dir):
+    with pytest.raises(QQError, match="does not exist or is not a file"):
+        Submitter(
+            batch_system=PBS,
+            queue="cpu",
+            account=None,
+            script=job_dir / "missing.sh",
+            job_type=JobType.STANDARD,
+            resources=Resources(ncpus=1),
+        )
 
 
 @pytest.mark.parametrize("kind", ["pbs"])

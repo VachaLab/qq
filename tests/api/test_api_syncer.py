@@ -106,3 +106,10 @@ def test_job_without_a_working_directory_cannot_be_synchronized(job_in_state, jo
 
     with pytest.raises(QQError, match="are not defined"):
         Syncer(job_dir / "job.qqinfo").sync()
+
+
+def test_files_of_a_standard_job_are_not_archived_without_checks(sim, submit, job_dir):
+    _job_with_results(sim, submit, job_dir, "failed")
+
+    with pytest.raises(QQError, match="Job is not a loop job"):
+        Syncer(job_dir / "job.qqinfo").sync(archive=True)

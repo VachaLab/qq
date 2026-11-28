@@ -9,6 +9,7 @@ import pytest
 from qqjob import files, info, job_env, submitted_id, write_script
 from qqsim import default_pbs_cluster, default_slurm_cluster
 
+from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.core.config import CFG
 from qq_lib.properties.states import NaiveState
 
@@ -357,3 +358,146 @@ def test_job_on_slurm_scratch(sim, qq, job_dir, qqsim_cluster, queue, work_dir):
     assert (job_dir / "pwd.txt").read_text().strip() == str(work)
     assert (job_dir / "copy.txt").read_text() == "input"
     assert not work.exists()
+
+
+def test_script_that_ignores_sigterm_is_killed(sim, qq, job_dir):
+    # e.g. a script that traps SIGTERM to write a checkpoint and does not exit
+    write_script(job_dir, "trap '' TERM\nqqsim-barrier wait")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for_barrier("wait")
+
+    qq("kill", "-y", cwd=job_dir)
+    sim.wait_for(job_id, "F")
+
+    assert info(job_dir).info.job_state == NaiveState.KILLED
+    assert "Cleaning up: terminating subprocess" in (job_dir / "job.qqout").read_text()
+
+
+def test_killed_job_whose_info_file_is_gone(sim, qq, job_dir):
+    write_script(job_dir, "qqsim-barrier wait")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for_barrier("wait")
+    (job_dir / "job.qqinfo").unlink()
+
+    sim.expire_walltime(job_id)
+    sim.wait_for(job_id, "F")
+
+    assert "at JOB KILL" in (job_dir / "job.qqout").read_text()
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "moment"), [(0, "JOB COMPLETION"), (3, "JOB FAILURE")]
+)
+def test_info_file_that_cannot_be_updated_at_the_end(
+    sim, qq, job_dir, exit_code, moment
+):
+    write_script(job_dir, f"qqsim-barrier wait\nexit {exit_code}")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for_barrier("wait")
+    (job_dir / "job.qqinfo").chmod(0o444)
+
+    sim.open_barrier("wait")
+    sim.wait_for(job_id, "F")
+
+    assert (
+        f"Could not update qqinfo file '{job_dir / 'job.qqinfo'}' at {moment}"
+        in (job_dir / "job.qqout").read_text()
+    )
+    assert info(job_dir).info.job_state == NaiveState.RUNNING
+
+
+def test_info_file_that_cannot_be_updated_at_the_start(sim, qq, job_dir):
+    write_script(job_dir, "echo ran > ran.txt")
+    sim.pause("start")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    (job_dir / "job.qqinfo").chmod(0o444)
+
+    sim.resume("start")
+    job = sim.wait_for(job_id, "F")
+
+    assert job.exit_status != 0
+    assert "at JOB START" in (job_dir / "job.qqout").read_text()
+    assert not (job_dir / "ran.txt").exists()
+
+
+def test_info_file_replaced_while_the_job_runs(sim, qq, job_dir):
+    write_script(job_dir, "qqsim-barrier wait")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for_barrier("wait")
+    _edit_info(job_dir, job_id="999.pbs1.qqsim")
+
+    sim.open_barrier("wait")
+    job = sim.wait_for(job_id, "F")
+
+    assert job.exit_status != 0
+    assert "does not correspond to job" in (job_dir / "job.qqout").read_text()
+
+
+def test_output_file_that_cannot_be_written(sim, qq, job_dir):
+    # a directory occupies the name of the standard output of the job
+    (job_dir / "job.out").mkdir()
+    write_script(job_dir, "echo ran > ran.txt")
+
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    job = sim.wait_for(job_id, "F")
+
+    assert job.exit_status != 0
+    assert "Failed to execute script" in (job_dir / "job.qqout").read_text()
+
+
+def test_nodes_of_a_job_on_several_nodes_are_required(sim, qq, job_dir):
+    write_script(job_dir, "echo ran > ran.txt", "nnodes 2", "ncpus-per-node 1")
+    sim.pause("exec")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for(job_id, "R")
+
+    sim.set_server_reachable("pbs1.qqsim", False)
+    sim.release(job_id, "exec")
+    sim.wait_for_script(job_id)
+    sim.wait_for(job_id, "F")
+
+    assert (
+        "Could not get the list of used nodes from the batch server"
+        in (job_dir / "job.qqout").read_text()
+    )
+    assert not (job_dir / "ran.txt").exists()
+
+
+def test_job_whose_batch_system_does_not_match_its_info_file(sim, qq, job_dir):
+    write_script(job_dir, "echo ran > ran.txt")
+    sim.pause("start")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    _edit_info(job_dir, batch_system=SlurmIT4I)
+
+    sim.resume("start")
+    job = sim.wait_for(job_id, "F")
+
+    assert job.exit_status == CFG.exit_codes.qq_run_fatal
+    assert "Batch system mismatch" in (job_dir / "job.qqout").read_text()
+
+
+def test_version_that_cannot_be_compared_is_ignored(sim, qq, job_dir):
+    write_script(job_dir, "")
+    sim.pause("start")
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    _edit_info(job_dir, qq_version="development")
+
+    sim.resume("start")
+    sim.wait_for(job_id, "F")
+
+    assert info(job_dir).info.job_state == NaiveState.FINISHED
+
+
+def test_run_without_a_job_id_fails(qq, job_dir, monkeypatch):
+    script = write_script(job_dir, "echo ran > ran.txt")
+    monkeypatch.setenv("QQ_ENV_SET", "true")
+    monkeypatch.setenv("QQ_INFO", str(job_dir / "job.qqinfo"))
+    monkeypatch.setenv("QQ_INPUT_MACHINE", "localhost")
+    monkeypatch.setenv("QQ_BATCH_SYSTEM", "PBS")
+    monkeypatch.delenv("PBS_JOBID", raising=False)
+
+    result = qq("run", script, cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.qq_run_fatal
+    assert result.logged("Job has no associated job id")
+    assert not (job_dir / "ran.txt").exists()

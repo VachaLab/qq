@@ -2,6 +2,7 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 import contextlib
+import io
 import os
 import re
 import signal
@@ -13,21 +14,21 @@ import types
 from datetime import timedelta
 from pathlib import Path
 from time import sleep
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from qqjob import run_in_terminal
 from rich.console import Console
 
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.batch.pbs import PBSJob
+from qq_lib.batch.pbs import PBS, PBSJob
 from qq_lib.core.common import (
     CFG,
     _kill_process_group,
     available_work_dirs,
-    choice_prompt,
     construct_info_file_path,
     construct_loop_job_name,
     convert_absolute_to_relative,
+    delayed_spinner,
     dhhmmss_to_duration,
     equals_normalized,
     expand_paths,
@@ -51,7 +52,6 @@ from qq_lib.core.common import (
     to_snake_case,
     translate_server,
     wdhms_to_hhmmss,
-    yes_or_no_prompt,
 )
 from qq_lib.core.error import QQError
 
@@ -187,64 +187,67 @@ def test_get_info_files_sorted(tmp_path):
     assert result == [file3, file2, file1]
 
 
-def test_yes_key():
-    with patch("readchar.readkey", return_value="y"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is True
+def _prompt(call: str, keys: str, tmp_path) -> str:
+    """
+    Call a prompt of qq in a terminal and press `keys`. Returns the output.
+
+    The prompt is redrawn several times and the keys are pressed again each time,
+    since a key pressed before the prompt reads the keyboard may be lost.
+    """
+    code = f"from qq_lib.core.common import *; print('RESULT', repr({call}))"
+    exit_code, output = run_in_terminal(
+        [sys.executable, "-c", code], dict(os.environ), tmp_path, {"PROMPT": keys}
+    )
+    assert exit_code == 0, output
+    return output
 
 
-def test_no_key():
-    with patch("readchar.readkey", return_value="n"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is False
+def _result(output: str) -> str:
+    """What the prompt returned (keys echoed by the terminal may appear around it)."""
+    match = re.search(r"RESULT.*?('[a-z]'|True|False)", output, re.DOTALL)
+    assert match, output
+    return match.group(1)
 
 
-def test_other_key():
-    with patch("readchar.readkey", return_value="x"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is False
+@pytest.mark.parametrize(
+    ("key", "answer"), [("y", True), ("Y", True), ("n", False), ("x", False)]
+)
+def test_yes_or_no_prompt(tmp_path, key, answer):
+    output = _prompt("yes_or_no_prompt('Do you agree?')", key, tmp_path)
+
+    assert "PROMPT   Do you agree? [y/N]" in output
+    assert _result(output) == str(answer)
 
 
 CHOICES = [("c", "Continue"), ("r", "rerun"), ("x", "cancel")]
 
 
-@pytest.mark.parametrize("key", ["c", "r", "x"])
-def test_choice_prompt_returns_selected_key(key):
-    with patch("readchar.readkey", return_value=key):
-        assert choice_prompt(CHOICES) == key
+@pytest.mark.parametrize(
+    ("keys", "choice"), [("c", "c"), ("r", "r"), ("x", "x"), ("C", "c")]
+)
+def test_choice_prompt_returns_the_chosen_key(tmp_path, keys, choice):
+    output = _prompt(f"choice_prompt({CHOICES!r})", keys, tmp_path)
+
+    assert _result(output) == f"'{choice}'"
 
 
-def test_choice_prompt_ignores_other_keys():
-    with patch("readchar.readkey", side_effect=["n", "\r", " ", "r"]) as mock_readkey:
-        assert choice_prompt(CHOICES) == "r"
+def test_choice_prompt_waits_for_one_of_its_keys(tmp_path):
+    output = _prompt(f"choice_prompt({CHOICES!r})", "n\r r", tmp_path)
 
-    assert mock_readkey.call_count == 4
-
-
-def test_choice_prompt_is_case_insensitive():
-    with patch("readchar.readkey", return_value="C"):
-        assert choice_prompt(CHOICES) == "c"
+    assert _result(output) == "'r'"
 
 
 @pytest.mark.parametrize(
     ("options", "expected"),
     [
-        (
-            [("c", "Continue"), ("r", "rerun"), ("x", "cancel")],
-            "Continue [c], rerun [r], or cancel [x]?",
-        ),
+        (CHOICES, "Continue [c], rerun [r], or cancel [x]?"),
         ([("r", "Rerun"), ("x", "cancel")], "Rerun [r] or cancel [x]?"),
     ],
 )
-def test_choice_prompt_text(options, expected):
-    with (
-        patch("readchar.readkey", return_value="x"),
-        patch("qq_lib.core.common.Live") as mock_live,
-    ):
-        choice_prompt(options)
+def test_choice_prompt_text(tmp_path, options, expected):
+    output = _prompt(f"choice_prompt({options!r})", "x", tmp_path)
 
-    text = mock_live.call_args.args[0]
-    assert text.plain == f"PROMPT   {expected}"
+    assert f"PROMPT   {expected}" in output
 
 
 @pytest.mark.parametrize(
@@ -819,8 +822,7 @@ def test_get_runtime_files_ignores_directories(tmp_path):
     [(100, 2, 50), (90, 3, 30), (81, 4, 20), (200, 5, 40), (100, 1, 100)],
 )
 def test_get_panel_width_basic_division(term_width, factor, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, None, None)
     assert result == expected
@@ -835,8 +837,7 @@ def test_get_panel_width_basic_division(term_width, factor, expected):
     ],
 )
 def test_get_panel_width_respects_min_width(term_width, factor, min_width, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, min_width, None)
     assert result == expected
@@ -851,8 +852,7 @@ def test_get_panel_width_respects_min_width(term_width, factor, min_width, expec
     ],
 )
 def test_get_panel_width_respects_max_width(term_width, factor, max_width, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, None, max_width)
     assert result == expected
@@ -869,8 +869,7 @@ def test_get_panel_width_respects_max_width(term_width, factor, max_width, expec
 def test_get_panel_width_with_min_and_max(
     term_width, factor, min_width, max_width, expected
 ):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, min_width, max_width)
     assert result == expected
@@ -996,21 +995,19 @@ def test_construct_info_file_path_returns_expected_path():
     assert result == expected
 
 
-def test_available_work_dirs_returns_joined_list():
-    mock_batch_system = MagicMock()
-    mock_batch_system.get_supported_work_dir_types.return_value = ["a", "b"]
-
-    with patch.object(
-        BatchInterface, "from_env_var_or_guess", return_value=mock_batch_system
-    ):
-        expected = "'a', 'b'"
-
-        assert available_work_dirs() == expected
+@pytest.mark.usefixtures("sim")
+def test_available_work_dirs_of_the_batch_system():
+    # the simulated cluster is a PBS cluster
+    assert available_work_dirs() == ", ".join(
+        f"'{t}'" for t in PBS.get_supported_work_dir_types()
+    )
 
 
-def test_available_work_dirs_returns_placeholder_on_error():
-    with patch.object(BatchInterface, "from_env_var_or_guess", side_effect=QQError):
-        assert available_work_dirs() == "??? (no batch system detected)"
+def test_available_work_dirs_without_a_batch_system(sim, monkeypatch):
+    # only the real tools, no batch commands
+    monkeypatch.setenv("PATH", sim.env["PATH"].split(":", 1)[1])
+
+    assert available_work_dirs() == "??? (no batch system detected)"
 
 
 def test_translate_server_translates_known_shortcuts():
@@ -1530,3 +1527,35 @@ def test_format_duration_wdhhmmss_negative_is_zero(td):
 )
 def test_split_string_list_ignores_empty_items(string, expected):
     assert split_string_list(string) == expected
+
+
+def _terminal() -> tuple[Console, io.StringIO]:
+    output = io.StringIO()
+    return Console(file=output, force_terminal=True, width=80), output
+
+
+def test_spinner_is_shown_for_a_slow_operation():
+    console, output = _terminal()
+
+    with delayed_spinner("Collecting jobs", delay=0.01, console=console):
+        sleep(0.3)
+
+    assert "Collecting jobs" in output.getvalue()
+
+
+def test_spinner_is_not_shown_for_a_fast_operation():
+    console, output = _terminal()
+
+    with delayed_spinner("Collecting jobs", delay=5, console=console):
+        pass
+
+    assert output.getvalue() == ""
+
+
+def test_spinner_is_not_shown_outside_a_terminal():
+    output = io.StringIO()
+
+    with delayed_spinner("Collecting jobs", delay=0, console=Console(file=output)):
+        sleep(0.1)
+
+    assert output.getvalue() == ""

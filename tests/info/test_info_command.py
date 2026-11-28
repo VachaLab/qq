@@ -245,9 +245,20 @@ def test_steps_of_a_slurm_job(sim, qq, job_dir):
     start = datetime.now().replace(microsecond=0)
     sim.add_step(job_id, "0", "COMPLETED", start, start + timedelta(minutes=1))
     sim.add_step(job_id, "1", "RUNNING", start + timedelta(minutes=1))
+    # srun waits for resources, so the step has not started yet
+    sim.add_step(job_id, "2", "PENDING", None)
 
-    output = qq("info", cwd=job_dir).stdout
+    result = qq("info", cwd=job_dir)
 
-    assert "STEPS" in output
-    assert "Job is running" in output
+    assert "STEPS" in result.stdout
+    assert "Job is running" in result.stdout
+    steps = [row[0] for row in result.rows() if row[0] in {"0", "1", "2"}]
+    assert steps == ["0", "1"]
     sim.open_barrier("job")
+
+
+def test_short_option_s_is_not_brief(qq, tmp_path):
+    result = qq("info", "-s", cwd=tmp_path)
+
+    assert result.exit_code == 2
+    assert "'-s' now means '--server', not '--short'" in result.stderr

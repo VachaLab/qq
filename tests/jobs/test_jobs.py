@@ -151,7 +151,12 @@ def test_jobs_on_slurm(sim, qq, tmp_path):
 
 @pytest.mark.parametrize(
     ("cpupercent", "mem", "cpu", "memory"),
-    [(150, "512mb", "150", "50"), (70, "2gb", "70", "200")],
+    [
+        (150, "512mb", "150", "50"),
+        (70, "2gb", "70", "200"),
+        # usage that is fine for CPUs, but close to the limit for memory
+        (85, "973mb", "85", "95"),
+    ],
 )
 def test_resource_usage_of_running_jobs(
     sim, qq, tmp_path, cpupercent, mem, cpu, memory
@@ -181,3 +186,13 @@ def test_long_names_are_shortened(sim, qq, tmp_path):
 
     assert f"{name[:20]}…" in row
     sim.open_barrier("job")
+
+
+def test_job_killed_before_it_started_has_no_nodes(sim, qq, tmp_path):
+    job_id = job_in_state(sim, qq, tmp_path / "job", "queued")
+    qq("kill", "-y", cwd=tmp_path / "job")
+    sim.wait_for(job_id, "F")
+
+    row = _job_rows(qq("jobs", "--all", cwd=tmp_path))["1"]
+
+    assert "node1" not in " ".join(row)

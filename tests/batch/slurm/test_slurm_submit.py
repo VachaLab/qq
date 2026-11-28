@@ -346,3 +346,22 @@ def test_lumi_job_knows_which_scratch_to_use(sim, job_dir, work_dir, scratch_typ
     # LUMI defaults: 500 MB per CPU from qq, overridden by the partition
     assert job.chunks == [{"ncpus": 1, "mem": 1000 * 1024}]
     assert job.walltime == 3600
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="BUG-013: without the configuration of Slurm, the defaults of qq are lost",
+)
+@pytest.mark.parametrize(
+    ("qqsim_cluster", "batch", "queue"),
+    [("slurm-it4i", SlurmIT4I, "qcpu"), ("slurm-lumi", SlurmLumi, "small")],
+    indirect=["qqsim_cluster"],
+)
+def test_job_is_submitted_when_the_configuration_of_slurm_cannot_be_read(
+    sim, script, batch, queue
+):
+    sim.fail("scontrol", match="show config")
+
+    job_id = _submit(script, Resources(ncpus=1), queue=queue, batch=batch)
+
+    sim.wait_for(job_id, "F")

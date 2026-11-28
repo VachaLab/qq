@@ -124,3 +124,16 @@ def test_batch_system_that_does_not_respond(sim, qq, tmp_path):
     result = qq("nodes", cwd=tmp_path)
 
     assert result.exit_code != 0
+
+
+def test_node_without_free_cores(sim, qq, tmp_path):
+    job_in_state(sim, qq, tmp_path / "job", "running", "ncpus 8", "mem 1gb")
+
+    rows = _node_rows(qq("nodes", cwd=tmp_path))
+
+    # one of the two nodes is busy
+    assert sorted(rows[n][2:5] for n in ("node1", "node2")) == [
+        ["0", "/", "8"],
+        ["8", "/", "8"],
+    ]
+    sim.open_barrier("job")

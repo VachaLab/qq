@@ -313,3 +313,43 @@ def test_from_file_missing_required_field(tmp_path):
 
     with pytest.raises(QQError, match=r"Invalid qq info file"):
         Info.from_file(file)
+
+
+def test_from_file_without_permission(tmp_path, sample_info):
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+    file.chmod(0)
+
+    try:
+        with pytest.raises(QQError, match="No permission to read file"):
+            Info.from_file(file)
+    finally:
+        file.chmod(0o644)
+
+
+def test_from_file_that_is_not_text(tmp_path):
+    file = tmp_path / "job.qqinfo"
+    file.write_bytes(b"\xff\xfe\x00binary")
+
+    with pytest.raises(QQError, match="not valid UTF-8"):
+        Info.from_file(file)
+
+
+def test_from_file_with_an_interpreter_written_by_older_qq(tmp_path, sample_info):
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+    data = yaml.safe_load(file.read_text())
+    # older versions of qq stored the interpreter as a plain string
+    data["interpreter"] = "python3 -u"
+    file.write_text(yaml.safe_dump(data))
+
+    assert Info.from_file(file).interpreter == Interpreter.from_str("python3 -u")
+
+
+def test_remote_file_that_cannot_be_parsed(sim, tmp_path):
+    _ = sim
+    file = tmp_path / "job.qqinfo"
+    file.write_text("key: : value")
+
+    with pytest.raises(QQError, match="Could not parse the qq info file"):
+        Info.from_file(file, host="frontend.qqsim")

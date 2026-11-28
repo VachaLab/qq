@@ -90,3 +90,11 @@ def test_failed_kill(sim, kind, job_in_state, job_dir):
     # the job was not killed, so the info file is not changed
     assert info(job_dir).get_real_state() == RealState.QUEUED
     assert _is_writable(job_dir / "job.qqinfo")
+
+
+def test_killer_matches_its_job(job_in_state, job_dir):
+    job_id = job_in_state(job_dir, "finished")
+    killer = Killer(job_dir / "job.qqinfo")
+
+    assert killer.matches_job(job_id)
+    assert not killer.matches_job("999999")

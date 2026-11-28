@@ -125,3 +125,8 @@ def test_batch_state_to_code(state, expected_code):
 def test_real_state_from_states(naive_state, batch_state, expected_state):
     result = RealState.from_states(naive_state, batch_state)
     assert result == expected_state
+
+
+def test_moving_job_has_the_color_of_a_queued_job():
+    # PBS reports a job moved between servers as 'M'
+    assert BatchState.MOVING.color == RealState.QUEUED.color

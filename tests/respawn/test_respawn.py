@@ -232,3 +232,41 @@ def test_loop_job_whose_archive_belongs_to_another_cycle(sim, qq, job_dir):
     assert result.exit_code == CFG.exit_codes.default
     assert result.logged("should continue from cycle '4'", "ERROR")
     assert len(sim.jobs()) == 1
+
+
+def test_working_directory_of_a_cycle_that_continues_is_kept(sim, qq, job_dir):
+    # the cycle archived the file for the next cycle, but failed and kept its files
+    _loop_job(
+        sim,
+        qq,
+        job_dir,
+        "loop-end 3",
+        "archive-mode always",
+        body="echo next > $QQ_ARCHIVE_NEXT.dat\nexit 1",
+    )
+    work = work_dir(job_dir, "job+0001")
+
+    result = qq("respawn", "--force-continue", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert work.is_dir()
+    assert result.logged(f"Working directory '{work}'", "WARNING")
+    assert result.logged("still exists and was not removed")
+
+
+def test_cycle_in_the_input_directory_continues_without_a_warning(sim, qq, job_dir):
+    _loop_job(
+        sim,
+        qq,
+        job_dir,
+        "loop-end 3",
+        "archive-mode always",
+        "work-dir input_dir",
+        body="echo next > $QQ_ARCHIVE_NEXT.dat\nexit 1",
+    )
+
+    result = qq("respawn", "--force-continue", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert not result.logged("still exists", "WARNING")
+    assert sim.job(_respawned_id(result)).name == "job+0002.sh"

@@ -532,3 +532,7 @@ def test_job_without_cpus_is_refused(kwargs, message):
 @pytest.mark.parametrize("kwargs", [{"ncpus": 1}, {"ncpus_per_node": "1"}, {}])
 def test_job_with_cpus_is_accepted(kwargs):
     Resources(**kwargs)
+
+
+def test_gpus_per_node_from_a_directive_are_a_number():
+    assert Resources(ngpus_per_node="2").ngpus_per_node == 2

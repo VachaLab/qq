@@ -363,3 +363,57 @@ def test_loop_job_on_slurm_is_resubmitted_from_the_working_node(sim, qq, job_dir
     assert [j.exit_status for j in sim.jobs()] == [0, 0]
     assert info(job_dir, "job+0002").info.job_state == NaiveState.FINISHED
     assert (job_dir / "storage" / "job0003.dat").is_file()
+
+
+def test_failed_cycle_with_nothing_to_archive(sim, qq, job_dir):
+    _loop_script(job_dir, "loop-end 3", "archive-mode always", body="exit 4")
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    assert info(job_dir, "job+0001").info.job_state == NaiveState.FAILED
+    assert not [p for p in (job_dir / "storage").iterdir() if "job0002" in p.name]
+
+
+def test_directory_matching_the_archive_format_is_archived(sim, qq, job_dir):
+    _loop_script(
+        job_dir,
+        "loop-end 2",
+        body='ls > ls_$QQ_LOOP_CURRENT.txt\nmkdir "$QQ_ARCHIVE_NEXT.d"\necho x > "$QQ_ARCHIVE_NEXT.d/data"',
+    )
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    # the directory is moved to the archive and fetched by the next cycle
+    assert "storage/job0002.d/data" in files(job_dir)
+    assert "job0002.d" in (job_dir / "ls_2.txt").read_text().split()
+    assert not (job_dir / "job0002.d").exists()
+
+
+def test_runtime_files_in_the_archive_are_not_fetched(sim, qq, job_dir):
+    # the archive still holds files of an earlier run of the loop job
+    storage = job_dir / "storage"
+    storage.mkdir(parents=True)
+    for name in ("job0001.dat", "job0001.qqinfo", "job0001.qqout"):
+        (storage / name).write_text("old")
+    _loop_script(job_dir, "loop-end 1")
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    listing = (job_dir / "ls_1.txt").read_text().split()
+    assert "job0001.dat" in listing
+    assert not {"job0001.qqinfo", "job0001.qqout"} & set(listing)
+
+
+def test_cycle_submitted_from_another_machine_reaches_the_archive(sim, qq, job_dir):
+    _loop_script(job_dir, "loop-end 2", "resubmit-from frontend.qqsim")
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    # the second cycle was submitted from the frontend, which is its input machine
+    assert sim.jobs()[1].submit_host == "frontend.qqsim"
+    assert info(job_dir, "job+0002").info.input_machine == "frontend.qqsim"
+    assert "job0002.dat" in (job_dir / "ls_2.txt").read_text().split()

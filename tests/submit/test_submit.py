@@ -2,6 +2,8 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from qqsim import default_pbs_cluster, default_slurm_cluster
 from qq_lib.batch.pbs import PBS
 from qq_lib.core.config import CFG
 from qq_lib.properties.depend import Depend, DependType
+from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
 from qq_lib.properties.size import Size
 from qq_lib.properties.states import NaiveState
@@ -510,3 +513,89 @@ def test_job_without_cpus_is_refused(
     assert result.logged(message, "ERROR")
     assert sim.jobs() == []
     assert not list(job_dir.glob("*.qqinfo"))
+
+
+def test_interpreter_from_the_command_line(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu")
+    sim.pause("start")
+
+    qq("submit", "--interpreter", "python3 -u", "job.sh", cwd=job_dir)
+
+    assert info(job_dir).info.interpreter == Interpreter.from_str("python3 -u")
+
+
+def test_archive_and_server_from_directives(sim, qq, job_dir):
+    write_script(
+        job_dir,
+        "",
+        "queue default",
+        "server second",
+        "job-type loop",
+        "loop-end 2",
+        "archive results",
+    )
+    sim.pause("start")
+
+    job_id = submitted_id(qq("submit", "job.sh", cwd=job_dir))
+
+    assert sim.job(job_id).server == "pbs2.qqsim"
+    loop_info = info(job_dir, "job+0001").info.loop_info
+    assert loop_info is not None
+    assert loop_info.archive == job_dir / "results"
+
+
+def test_gpus_of_a_job_are_in_its_environment(sim, qq, job_dir):
+    write_script(job_dir, "env -0 > env.txt", "queue gpu", "ngpus 1")
+
+    sim.wait_for(submitted_id(qq("submit", "job.sh", cwd=job_dir)), "F")
+
+    assert job_env(job_dir / "env.txt")["QQ_NGPUS"] == "1"
+
+
+def test_job_without_info_file_that_cannot_be_killed(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu")
+    (job_dir / "job.qqinfo").mkdir()
+    sim.pause("start")
+    sim.fail("qdel", times=10)
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("which has no qq info file. Please kill it manually", "ERROR")
+    assert sim.jobs()[0].state == "Q"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="BUG-015: a value that is not a number fails as an internal error or as undefined",
+)
+@pytest.mark.parametrize(
+    "directives", [["ncpus eight"], ["job-type loop", "loop-end ten"]]
+)
+def test_directive_that_is_not_a_number_is_refused(sim, qq, job_dir, directives):
+    write_script(job_dir, "", "queue cpu", *directives)
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    bad = directives[-1].split()[-1]
+    assert result.logged(f"'{bad}'", "ERROR")
+    assert not any(line.startswith("CRITICAL") for line in result.log)
+    assert sim.jobs() == []
+
+
+def test_help_without_a_batch_system(sim, tmp_path):
+    # the help is built when qq starts, so a new process is needed
+    env = sim.env | {"PATH": sim.env["PATH"].split(":", 1)[1]}
+
+    result = subprocess.run(
+        [sys.executable, "-c", "from qq_lib.qq import cli; cli()", "submit", "--help"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "no batch system detected" in " ".join(result.stdout.split())

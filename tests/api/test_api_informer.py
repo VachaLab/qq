@@ -10,6 +10,7 @@ import getpass
 import shutil
 
 import pytest
+import yaml
 
 from qq_lib.batch.interface import BatchInterface
 from qq_lib.core.error import QQError, QQJobMismatchError
@@ -124,3 +125,36 @@ def test_states_of_several_jobs_are_loaded_at_once(sim, job_in_state, tmp_path):
         RealState.QUEUED,
     ]
     sim.open_barrier("a")
+
+
+def test_informer_asks_the_batch_system_only_when_needed(sim, job_in_state, job_dir):
+    job_in_state(job_dir, "running")
+
+    # each question about the batch job loads it if it has not been loaded yet
+    for question in ("get_comment", "get_estimated", "get_main_node", "get_batch_info"):
+        informer = Informer.from_file(job_dir / "job.qqinfo")
+        getattr(informer, question)()
+        assert informer.get_batch_info().get_id() == informer.info.job_id
+
+    sim.open_barrier("job")
+
+
+def test_loading_no_jobs_at_once_does_nothing():
+    Informer.set_batch_info_in_bulk([])
+
+
+def test_files_of_a_standard_job_are_never_archived(job_in_state, job_dir):
+    job_in_state(job_dir, "failed")
+
+    assert not Informer.from_file(job_dir / "job.qqinfo").should_archive_files(3)
+
+
+def test_job_in_a_state_this_version_of_qq_does_not_know(job_in_state, job_dir):
+    job_in_state(job_dir, "finished")
+    file = job_dir / "job.qqinfo"
+    data = yaml.safe_load(file.read_text())
+    # e.g. written by a newer version of qq
+    data["job_state"] = "teleported"
+    file.write_text(yaml.safe_dump(data))
+
+    assert Informer.from_file(file).get_real_state() == RealState.UNKNOWN

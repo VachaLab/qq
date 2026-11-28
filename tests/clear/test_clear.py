@@ -191,3 +191,13 @@ def test_directory_that_cannot_be_read_is_refused(qq, tmp_path):
 
     assert result.exit_code == 2
     assert "Directory 'locked' is not readable" in result.stderr
+
+
+def test_overlapping_directories_are_cleared_once(sim, qq, tmp_path):
+    job_in_state(sim, qq, tmp_path / "a", "failed")
+
+    result = qq("clear", "-r", "-d", ".", "-d", "a", cwd=tmp_path)
+
+    assert result.exit_code == 0
+    assert result.logged("Removed 4 qq files.")
+    assert _runtime_files(tmp_path / "a") == set()

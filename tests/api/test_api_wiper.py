@@ -64,3 +64,10 @@ def test_input_directory_is_never_deleted(job_in_state, job_dir):
         Wiper(job_dir / "job.qqinfo").wipe()
 
     assert (job_dir / "job.sh").is_file()
+
+
+def test_job_without_a_working_directory_cannot_be_wiped(job_in_state, job_dir):
+    job_in_state(job_dir, "queued")
+
+    with pytest.raises(QQError, match="are not defined"):
+        Wiper(job_dir / "job.qqinfo").wipe()

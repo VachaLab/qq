@@ -133,6 +133,17 @@ def test_availability_of_queues(sim, name, available):
     assert PBSQueue(name).is_available_to_user(sim.env["USER"]) is available
 
 
+def test_availability_is_the_same_when_checked_again(sim):
+    # the groups of the user and the name of the host are looked up only once
+    user = sim.env["USER"]
+    queues = [PBSQueue(name) for name in ("for_my_group", "for_this_host")]
+
+    first = [queue.is_available_to_user(user) for queue in queues]
+    second = [queue.is_available_to_user(user) for queue in queues]
+
+    assert first == second == [True, True]
+
+
 @pytest.mark.usefixtures("sim")
 def test_queue_for_a_group_is_unavailable_to_unknown_user():
     assert not PBSQueue("for_my_group").is_available_to_user("no-such-user-qqsim")

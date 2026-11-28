@@ -291,3 +291,16 @@ def test_subtraction_invalid_type():
 )
 def test_size_from_string_bytes(string, expected_kb):
     assert Size.from_string(string).value == expected_kb
+
+
+def test_size_times_zero_is_zero():
+    assert Size(8, "gb") * 0 == Size(0, "kb")
+
+
+def test_size_cannot_be_multiplied_or_divided_by_a_string():
+    size = Size(8, "gb")
+
+    with pytest.raises(TypeError):
+        size * "2"  # ty: ignore[unsupported-operator]
+    with pytest.raises(TypeError):
+        size // "2"  # ty: ignore[unsupported-operator]

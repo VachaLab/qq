@@ -1,9 +1,9 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import contextlib
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from rich.console import Console
@@ -22,6 +22,8 @@ def _render(
     batch_state: str,
     exit_code: int | None,
     node: str = "node1.qqsim",
+    resources: Resources | None = None,
+    comment: str | None = None,
 ) -> str:
     """Render the full information panel of a job whose states are given."""
     info = Info(
@@ -39,7 +41,7 @@ def _render(
         submission_time=datetime(2026, 1, 1, 10, 0),
         stdout_file="job.out",
         stderr_file="job.err",
-        resources=Resources(nnodes=1, ncpus=1),
+        resources=resources or Resources(nnodes=1, ncpus=1),
         start_time=datetime(2026, 1, 1, 10, 1),
         main_node=node,
         all_nodes=[node],
@@ -50,6 +52,8 @@ def _render(
     )
     informer = Informer(info)
     batch_info = {"job_state": batch_state, "Exit_status": str(exit_code or 0)}
+    if comment:
+        batch_info["comment"] = comment
     informer.set_batch_info(PBSJob.from_dict(info.job_id, batch_info))
     console = Console(width=120, record=True, color_system=None)
     console.print(Presenter(informer).create_full_info_panel(console))
@@ -98,8 +102,30 @@ def test_long_node_name_is_shown_whole():
     assert f"on'{node}'" in "".join(output.replace("│", "").split())
 
 
+def test_required_node_properties_are_shown():
+    output = _render(
+        NaiveState.QUEUED, "Q", None, resources=Resources(ncpus=1, props="^cl_two,ssd")
+    )
+
+    assert "cl_two:  false" in output
+    assert "ssd:  true" in output
+
+
+def test_comment_of_the_batch_system_is_shown_for_a_waiting_job():
+    output = _render(
+        NaiveState.QUEUED,
+        "Q",
+        None,
+        comment="Not Running: Insufficient amount of ncpus",
+    )
+
+    assert "Not Running: Insufficient amount of ncpus" in output
+
+
 def format_dir(path: Path, cwd: Path, max_length: int = 1000) -> str:
-    with patch("qq_lib.info.presenter.logical_cwd", return_value=cwd):
+    """Format `path` as qq info --brief does in the working directory `cwd`."""
+    cwd.mkdir(parents=True, exist_ok=True)
+    with contextlib.chdir(cwd):
         return Presenter._format_dir(path, max_length)
 
 
@@ -163,10 +189,7 @@ def test_format_dir_normalizes_path(tmp_path):
 
 @pytest.mark.usefixtures("home")
 def test_format_dir_relative_input_is_anchored_to_logical_cwd(tmp_path):
-    with patch("qq_lib.core.logical_paths._logical_cwd", tmp_path / "jobs"):
-        result = format_dir(Path("a/b"), cwd=tmp_path / "jobs")
-
-    assert result == "a/b"
+    assert format_dir(Path("a/b"), cwd=tmp_path / "jobs") == "a/b"
 
 
 @pytest.mark.usefixtures("home")

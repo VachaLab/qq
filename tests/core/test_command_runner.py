@@ -85,11 +85,28 @@ def test_missing_directory_is_refused(qq, tmp_path):
     assert "Directory 'missing' does not exist" in result.stderr
 
 
-def test_unsuitable_and_failing_jobs_together_fail_the_command(sim, qq, tmp_path):
+@pytest.mark.parametrize("unsuitable_first", [True, False])
+def test_unsuitable_and_failing_jobs_together_fail_the_command(
+    sim, qq, tmp_path, unsuitable_first
+):
     finished = job_in_state(sim, qq, tmp_path / "a", "finished")
+    ids = [finished, "99.pbs1.qqsim"]
 
-    result = qq("kill", "-y", finished, "99.pbs1.qqsim", cwd=tmp_path)
+    result = qq("kill", "-y", *(ids if unsuitable_first else ids[::-1]), cwd=tmp_path)
 
     assert result.exit_code == CFG.exit_codes.default
     assert result.logged("Job is already completed", "INFO")
     assert result.logged("Job '99.pbs1.qqsim' does not exist", "ERROR")
+
+
+def test_directory_that_cannot_be_searched_is_skipped(qq, tmp_path, jobs):
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "locked").chmod(0)
+
+    try:
+        result, found = _found(qq, tmp_path, "-r")
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+    assert found == [jobs["a"], jobs["b"], jobs["c/d"]]
+    assert result.logged("Could not search", "WARNING")

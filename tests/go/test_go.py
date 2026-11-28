@@ -1,6 +1,9 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import shutil
+import threading
+
 import pytest
 from qqjob import (
     info,
@@ -153,3 +156,59 @@ def test_queued_job_that_gets_killed_while_waiting(sim, qq, job_dir, tmp_path):
     assert code == CFG.exit_codes.default
     assert "ERROR" in output
     assert where is None
+
+
+def _on_another_node(sim, qq, job_dir):
+    """A running job whose working directory is on node1, reached over ssh."""
+    job_in_state(sim, qq, job_dir, "running")
+    informer = info(job_dir)
+    informer.info.main_node = "node1.qqsim"
+    informer.to_file(job_dir / "job.qqinfo")
+    return informer.info.work_dir
+
+
+def test_node_that_cannot_be_reached(sim, qq, job_dir):
+    _on_another_node(sim, qq, job_dir)
+    sim.set_host_reachable("node1.qqsim", False)
+
+    result = qq("go", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("could not connect to host", "ERROR")
+    sim.open_barrier("job")
+
+
+def test_working_directory_that_no_longer_exists(sim, qq, job_dir):
+    work = _on_another_node(sim, qq, job_dir)
+    shutil.rmtree(work)
+
+    result = qq("go", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("could not change directory", "ERROR")
+    sim.open_barrier("job")
+
+
+def test_job_in_an_unknown_state_is_visited(sim, qq, job_dir):
+    _on_another_node(sim, qq, job_dir)
+    sim.set_server_reachable("pbs1.qqsim", False)
+
+    result = qq("go", cwd=job_dir)
+
+    sim.set_server_reachable("pbs1.qqsim", True)
+    assert result.exit_code == 0
+    assert result.logged("Job is in an unknown, unrecognized, or inconsistent state")
+    assert "node1.qqsim" in sim.calls("ssh")[-1]
+    sim.open_barrier("job")
+
+
+def test_queued_job_that_runs_in_the_current_directory(sim, qq, job_dir):
+    job_in_state(sim, qq, job_dir, "queued", "work-dir input_dir")
+    # the job starts while qq go waits for it
+    threading.Timer(0.3, sim.resume, ["start"]).start()
+
+    result = qq("go", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert result.logged("Will retry every")
+    assert result.logged("You are already in the working directory.")
