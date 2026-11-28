@@ -25,6 +25,8 @@ retry_wait = 0.05
 [goer]
 wait_time = 0.1
 
-# output of jobs on the second simulated server is delivered through a frontend
+# output of jobs on the second simulated server is delivered through a frontend,
+# and the server has a shortcut
 [batch_servers_options]
 known_output_hosts = { "pbs2.qqsim" = "frontend.qqsim" }
+known_servers = { "second" = "pbs2.qqsim" }

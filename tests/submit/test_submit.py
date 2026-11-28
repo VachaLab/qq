@@ -1,0 +1,465 @@
+# Released under MIT License.
+# Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
+
+import socket
+from pathlib import Path
+
+import pytest
+from qqjob import files, info, job_env, submitted_id, submitted_ids, write_script
+
+from qq_lib.batch.pbs import PBS
+from qq_lib.core.config import CFG
+from qq_lib.properties.depend import Depend, DependType
+from qq_lib.properties.job_type import JobType
+from qq_lib.properties.size import Size
+from qq_lib.properties.states import NaiveState
+from qq_lib.properties.transfer_mode import Success
+
+GB = 1024**2
+
+
+@pytest.fixture
+def job_dir(tmp_path):
+    return tmp_path / "job"
+
+
+def test_job_is_submitted_with_resources_from_the_script(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu", "ncpus 4", "mem 2gb", "walltime 2h")
+    sim.pause("start")
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    job = sim.job(submitted_id(result))
+    assert job.queue == "cpu"
+    assert job.chunks == [
+        {"ncpus": 4, "mpiprocs": 4, "mem": 2 * GB, "scratch_local": 4 * GB}
+    ]
+    assert job.walltime == 2 * 3600
+    assert job.name == "job.sh"
+
+
+def test_info_file_describes_the_queued_job(sim, qq, job_dir):
+    write_script(job_dir, "", "ncpus 2", "mem 1gb")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    job_info = info(job_dir).info
+    assert job_info.job_id == submitted_id(result)
+    assert job_info.job_state == NaiveState.QUEUED
+    assert job_info.batch_system is PBS
+    assert job_info.job_name == "job.sh"
+    assert job_info.script_name == "job.sh"
+    assert job_info.job_type == JobType.STANDARD
+    assert job_info.queue == "cpu"
+    assert job_info.input_dir == job_dir
+    assert job_info.input_machine == socket.getfqdn()
+    assert job_info.resources.ncpus == 2
+    assert job_info.resources.mem == Size.from_string("1gb")
+    assert job_info.transfer_mode == [Success()]
+    assert job_info.loop_info is None
+    assert (job_info.stdout_file, job_info.stderr_file) == ("job.out", "job.err")
+
+
+def test_job_gets_the_documented_environment_variables(sim, qq, job_dir):
+    write_script(job_dir, "env -0 > env.txt", "ncpus 3", "mem 1gb", "walltime 90m")
+
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for(job_id, "F")
+
+    env = job_env(job_dir / "env.txt")
+    assert env["QQ_ENV_SET"] == "true"
+    assert env["QQ_INPUT_MACHINE"] == socket.getfqdn()
+    assert env["QQ_INPUT_DIR"] == str(job_dir)
+    assert env["QQ_INFO"] == str(job_dir / "job.qqinfo")
+    assert env["QQ_BATCH_SYSTEM"] == "PBS"
+    assert (env["QQ_NNODES"], env["QQ_NCPUS"], env["QQ_NGPUS"]) == ("1", "3", "0")
+    assert float(env["QQ_WALLTIME"]) == 1.5
+    # only for loop and continuous jobs
+    assert "QQ_NO_RESUBMIT" not in env
+    assert "QQ_LOOP_CURRENT" not in env
+
+
+def test_resources_per_node_are_reported_for_the_whole_job(sim, qq, job_dir):
+    write_script(job_dir, "env -0 > env.txt")
+
+    job_id = submitted_id(
+        qq(
+            "submit",
+            "-q",
+            "gpu",
+            "--nnodes",
+            "1",
+            "--ncpus-per-node",
+            "2",
+            "--ngpus-per-node",
+            "1",
+            "--mem",
+            "1gb",
+            "job.sh",
+            cwd=job_dir,
+        )
+    )
+    sim.wait_for(job_id, "F")
+
+    env = job_env(job_dir / "env.txt")
+    assert (env["QQ_NNODES"], env["QQ_NCPUS"], env["QQ_NGPUS"]) == ("1", "2", "1")
+
+
+def test_debug_mode_is_passed_to_the_job(sim, qq, job_dir, monkeypatch):
+    write_script(job_dir, "env -0 > env.txt", "ncpus 1")
+    monkeypatch.setenv("QQ_DEBUG", "1")
+
+    job_id = submitted_id(qq("submit", "-q", "cpu", "job.sh", cwd=job_dir))
+    sim.wait_for(job_id, "F")
+
+    assert job_env(job_dir / "env.txt")["QQ_DEBUG"] == "true"
+
+
+def test_command_line_takes_precedence_over_the_script(sim, qq, job_dir):
+    write_script(job_dir, "", "queue gpu", "ncpus 4", "mem 2gb")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "--ncpus", "2", "job.sh", cwd=job_dir)
+
+    job = sim.job(submitted_id(result))
+    assert job.queue == "cpu"
+    assert (job.ncpus, job.mem_kb) == (2, 2 * GB)
+
+
+@pytest.mark.parametrize(
+    "directive",
+    [
+        "# qq ncpus 3",
+        "# qq ncpus=3",
+        "#qq ncpus 3",
+        "# QQ ncpus = 3",
+        "#   Qq   ncpus   3   # three cores",
+    ],
+)
+def test_directive_formats(sim, qq, job_dir, directive):
+    job_dir.mkdir()
+    (job_dir / "job.sh").write_text(f"#!/usr/bin/env -S qq run\n{directive}\n")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert sim.job(submitted_id(result)).ncpus == 3
+
+
+@pytest.mark.parametrize(
+    "option", ["work-dir", "workdir", "work_dir", "workDir", "WorkDir"]
+)
+def test_option_names_in_any_case_style(sim, qq, job_dir, option):
+    write_script(job_dir, "", f"{option} scratch_ssd", "ncpus 1", "worksize 1gb")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert sim.job(submitted_id(result)).chunks[0].get("scratch_ssd") == GB
+
+
+def test_directives_end_at_the_first_command(sim, qq, job_dir):
+    job_dir.mkdir()
+    (job_dir / "job.sh").write_text(
+        "#!/usr/bin/env -S qq run\n"
+        "# qq queue cpu\n"
+        "\n"
+        "# a comment between directives\n"
+        "# qq ncpus 3\n"
+        "echo start\n"
+        "# qq ncpus 5\n"
+    )
+    sim.pause("start")
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert sim.job(submitted_id(result)).ncpus == 3
+
+
+def test_repeated_directive_uses_the_last_value(sim, qq, job_dir):
+    write_script(job_dir, "", "ncpus 2", "ncpus 3")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert sim.job(submitted_id(result)).ncpus == 3
+    assert result.logged("Option 'ncpus' is specified multiple times", "WARNING")
+
+
+@pytest.mark.parametrize(
+    ("directive", "message"),
+    [
+        ("ncpu 3", "Unknown qq submit option 'ncpu'"),
+        ("q cpu", "Unknown qq submit option 'q'"),
+        ("ncpus", "Invalid qq submit option line"),
+    ],
+)
+def test_invalid_directives_are_refused(sim, qq, job_dir, directive, message):
+    write_script(job_dir, "", directive)
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(message, "ERROR")
+    assert sim.jobs() == []
+    assert files(job_dir) == {"job.sh"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="BUG-008: numeric values of directives lose their leading zeros",
+)
+def test_numeric_file_names_in_directives_are_kept(sim, qq, job_dir):
+    write_script(job_dir, "", "exclude 007")
+    sim.pause("start")
+
+    qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert info(job_dir).info.excluded_files == [job_dir / "007"]
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        (lambda d: write_script(d, ""), "Submission queue not specified"),
+        (
+            lambda d: write_script(d, "", "queue cpu", shebang="#!/bin/bash"),
+            "has an invalid shebang",
+        ),
+        (
+            lambda d: write_script(d, "", "queue nonexistent"),
+            "Queue 'nonexistent' does not exist",
+        ),
+        (
+            lambda d: write_script(d, "", "queue cpu", "walltime 200h"),
+            "Failed to submit script",
+        ),
+    ],
+)
+def test_jobs_that_cannot_be_submitted(sim, qq, job_dir, setup, message):
+    setup(job_dir)
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(message, "ERROR")
+    assert sim.jobs() == []
+    assert not list(job_dir.glob("*.qqinfo"))
+
+
+def test_missing_script(sim, qq, job_dir):
+    job_dir.mkdir()
+
+    result = qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 2
+    assert "File 'job.sh' does not exist" in result.stderr
+    assert sim.jobs() == []
+
+
+def test_directory_with_runtime_files_is_refused(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu")
+    sim.pause("start")
+    assert qq("submit", "job.sh", cwd=job_dir).exit_code == 0
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("Detected qq runtime files in the submission directory")
+    assert len(sim.jobs()) == 1
+
+
+def test_job_is_submitted_from_its_directory(sim, qq, job_dir, tmp_path):
+    write_script(job_dir, "pwd > pwd.txt", "queue cpu", "work-dir input_dir")
+
+    job_id = submitted_id(qq("submit", "job/job.sh", cwd=tmp_path))
+    sim.wait_for(job_id, "F")
+
+    assert (job_dir / "pwd.txt").read_text().strip() == str(job_dir)
+    assert (job_dir / "job.qqinfo").is_file()
+
+
+def test_several_scripts_are_submitted_at_once(sim, qq, tmp_path):
+    for name in ("a", "b", "c"):
+        write_script(tmp_path / name, "", "queue cpu")
+    (tmp_path / "c" / "job.sh").write_text("#!/bin/bash\n")
+    sim.pause("start")
+
+    result = qq("submit", "a/job.sh", "b/job.sh", "c/job.sh", cwd=tmp_path)
+
+    assert result.exit_code == 0
+    assert len(submitted_ids(result)) == 2
+    assert result.logged("2/3 jobs submitted successfully, 1 failed.")
+    assert len(sim.jobs()) == 2
+    assert [(tmp_path / n / "job.qqinfo").is_file() for n in "abc"] == [
+        True,
+        True,
+        False,
+    ]
+
+
+def test_submission_fails_when_no_script_is_submitted(sim, qq, tmp_path):
+    for name in ("a", "b"):
+        write_script(tmp_path / name, "", shebang="#!/bin/bash")
+
+    result = qq("submit", "-q", "cpu", "a/job.sh", "b/job.sh", cwd=tmp_path)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("0/2 jobs submitted successfully, 2 failed.")
+    assert sim.jobs() == []
+
+
+def test_dependent_job_waits(sim, qq, tmp_path):
+    write_script(tmp_path / "first", "qqsim-barrier first", "queue cpu")
+    write_script(tmp_path / "second", "", "queue cpu")
+    first = submitted_id(qq("submit", "first/job.sh", cwd=tmp_path))
+    sim.wait_for_barrier("first")
+
+    result = qq("submit", "--depend", f"afterok={first}", "second/job.sh", cwd=tmp_path)
+
+    second = submitted_id(result)
+    assert sim.job(second).state == "H"
+    assert info(tmp_path / "second").info.depend == [
+        Depend(DependType.AFTER_SUCCESS, [first])
+    ]
+    sim.open_barrier("first")
+    sim.wait_for(second, "F")
+    assert info(tmp_path / "second").info.job_state == NaiveState.FINISHED
+
+
+@pytest.mark.parametrize("source", ["option", "directive", "environment"])
+def test_batch_system_can_be_selected(sim, qq, job_dir, monkeypatch, source):
+    directives = ["queue cpu"]
+    args = []
+    match source:
+        case "option":
+            args = ["--batch-system", "PBS"]
+        case "directive":
+            directives.append("batch-system PBS")
+        case "environment":
+            monkeypatch.setenv("QQ_BATCH_SYSTEM", "PBS")
+    write_script(job_dir, "", *directives)
+    sim.pause("start")
+
+    result = qq("submit", *args, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert info(job_dir).info.batch_system is PBS
+
+
+def test_unknown_batch_system_is_refused(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu")
+
+    result = qq("submit", "--batch-system", "LSF", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("No batch system registered as 'LSF'")
+    assert sim.jobs() == []
+
+
+@pytest.mark.parametrize(
+    ("args", "warning"),
+    [
+        (
+            ["--loop-end", "5"],
+            "Option 'loop_end' is specified but job type is 'standard'",
+        ),
+        (
+            ["--archive", "data"],
+            "Option 'archive' is specified but job type is 'standard'",
+        ),
+        (
+            ["--resubmit-from", "input"],
+            "Option 'resubmit_from' is specified but job type is 'standard'",
+        ),
+        (
+            ["--job-type", "continuous", "--loop-start", "2"],
+            "Option 'loop_start' is specified but job type is 'continuous'",
+        ),
+    ],
+)
+def test_options_of_other_job_types_are_ignored_with_a_warning(
+    sim, qq, job_dir, args, warning
+):
+    write_script(job_dir, "", "queue cpu")
+    sim.pause("start")
+
+    result = qq("submit", *args, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert result.logged(warning, "WARNING")
+    assert info(job_dir).info.loop_info is None
+
+
+def test_job_without_info_file_is_killed(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu")
+    # something that is not a file occupies the path of the info file
+    (job_dir / "job.qqinfo").mkdir()
+    sim.pause("start")
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("was submitted but its qq info file could not be written")
+    [job] = sim.jobs()
+    assert job.state == "F"
+
+
+def test_selections_are_expanded_at_submission(sim, qq, job_dir, tmp_path):
+    write_script(job_dir, "", "queue cpu")
+    for name in ("a.dat", "b.dat", "c.txt"):
+        (job_dir / name).write_text("")
+    (tmp_path / "shared.itp").write_text("")
+    sim.pause("start")
+
+    qq(
+        "submit",
+        "--exclude",
+        "*.dat",
+        "--include",
+        "../shared.itp",
+        "--ignore",
+        "c.txt",
+        "job.sh",
+        cwd=job_dir,
+    )
+
+    job_info = info(job_dir).info
+    assert sorted(job_info.excluded_files) == [job_dir / "a.dat", job_dir / "b.dat"]
+    assert [p.resolve() for p in job_info.included_files] == [tmp_path / "shared.itp"]
+    assert job_info.ignored_files == [job_dir / "c.txt"]
+
+
+@pytest.mark.parametrize("server", ["pbs2.qqsim", "second"])
+def test_job_is_submitted_to_another_server(sim, qq, job_dir, server):
+    write_script(job_dir, "", "queue default", "ncpus 1")
+
+    result = qq("submit", "-s", server, "job.sh", cwd=job_dir)
+
+    job_id = submitted_id(result)
+    assert sim.job(job_id).server == "pbs2.qqsim"
+    assert info(job_dir).info.server == "pbs2.qqsim"
+    sim.wait_for(job_id, "F")
+    assert info(job_dir).info.job_state == NaiveState.FINISHED
+
+
+def test_scripts_are_completed_in_the_shell(tmp_path):
+    from click.shell_completion import ShellComplete
+
+    from qq_lib.qq import cli
+
+    for name in ("run1", "run2"):
+        write_script(tmp_path / name)
+    (tmp_path / "other.txt").write_text("")
+    completion = ShellComplete(cli, {}, "qq", "_QQ_COMPLETE")
+
+    def complete(incomplete):
+        items = completion.get_completions(["submit"], str(tmp_path / incomplete))
+        return sorted(str(Path(i.value).relative_to(tmp_path)) for i in items)
+
+    assert complete("run") == ["run1", "run2"]
+    assert complete("run1/") == ["run1/job.sh"]
+    assert complete("o") == ["other.txt"]
+    assert complete("run*/j") == ["run1/job.sh", "run2/job.sh"]

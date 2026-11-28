@@ -1164,35 +1164,14 @@ def test_available_work_dirs_returns_placeholder_on_error():
         assert available_work_dirs() == "??? (no batch system detected)"
 
 
-@pytest.mark.parametrize(
-    "shortcut, expected",
-    [
-        ("robox", "robox-pro.ceitec.muni.cz"),
-        ("sokar", "sokar-pbs.ncbr.muni.cz"),
-        ("metacentrum", "pbs-m1.metacentrum.cz"),
-        ("meta", "pbs-m1.metacentrum.cz"),
-    ],
-)
-def test_translate_server_translates_known_shortcuts(shortcut, expected):
-    assert translate_server(shortcut) == expected
+def test_translate_server_translates_known_shortcuts():
+    # the shortcut is defined in tests/qq_test_config.toml
+    assert translate_server("second") == "pbs2.qqsim"
 
 
-@pytest.mark.parametrize(
-    "full_name",
-    [
-        "robox-pro.ceitec.muni.cz",
-        "sokar-pbs.ncbr.muni.cz",
-        "pbs-m1.metacentrum.cz",
-    ],
-)
-def test_translate_server_returns_full_name_unchanged(full_name):
-    assert translate_server(full_name) == full_name
-
-
-def test_translate_server_returns_unknown_value_unchanged():
-    assert (
-        translate_server("unknown-server.example.com") == "unknown-server.example.com"
-    )
+@pytest.mark.parametrize("name", ["pbs2.qqsim", "unknown-server.example.com"])
+def test_translate_server_returns_other_names_unchanged(name):
+    assert translate_server(name) == name
 
 
 def _touch(directory: Path, *relative: str) -> None:
