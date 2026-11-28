@@ -58,20 +58,25 @@ def reset_process_state():
     Forget what qq remembers for the lifetime of the process after each test.
 
     qq caches the guessed batch system, PBS remembers that an operation on shared
-    storage failed and caches the availability of queues and the groups of users. Without resetting these,
-    one test could change the behavior of later tests.
+    storage failed, and both backends cache the availability of queues and the groups,
+    accounts and QOS of users. Without resetting these, one test could change the
+    behavior of later tests.
     """
     yield
     from qq_lib.batch.interface.interface import _BatchMeta
     from qq_lib.batch.pbs import PBS
     from qq_lib.batch.pbs.node import QueuesAvailability
     from qq_lib.batch.pbs.queue import ACLData
+    from qq_lib.batch.slurm.queue import UserGroups
 
     _BatchMeta.guess.cache_clear()
     PBS._shared_storage_failed = False
     QueuesAvailability._queues = {}
     ACLData._groups = {}
     ACLData._host = None
+    UserGroups._groups = {}
+    UserGroups._qos = {}
+    UserGroups._accounts = {}
 
 
 @pytest.fixture

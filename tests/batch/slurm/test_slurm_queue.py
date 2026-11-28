@@ -1,521 +1,156 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-
+import getpass
+import grp
+import pwd
+from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from qqsim import default_slurm_cluster
 
-from qq_lib.batch.slurm.queue import SlurmQueue, UserGroups
+from qq_lib.batch.slurm import SlurmQueue
+from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.core.error import QQError
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_groups_or_init_returns_cached_groups(mock_run):
-    # groups are cached
-    user = "user"
-    UserGroups._groups.clear()
-    UserGroups._groups[user] = ["dev", "admin"]
-    result = UserGroups.get_groups_or_init(user)
-    assert result == ["dev", "admin"]
-    mock_run.assert_not_called()
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_groups_or_init_initializes_on_success(mock_run):
-    user = "user"
-    UserGroups._groups.clear()
-    mock_run.return_value = MagicMock(returncode=0, stdout="dev qa")
-    result = UserGroups.get_groups_or_init(user)
-    assert result == ["dev", "qa"]
-    assert UserGroups._groups[user] == ["dev", "qa"]
-    mock_run.assert_called_once()
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_groups_or_init_returns_empty_on_failure(mock_run):
-    user = "user"
-    UserGroups._groups.clear()
-    mock_run.return_value = MagicMock(returncode=1, stdout="")
-    result = UserGroups.get_groups_or_init(user)
-    assert result == []
-    assert UserGroups._groups[user] == []
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_qos_or_init_returns_cached_qos(mock_run):
-    # qos is cached
-    user = "user"
-    UserGroups._qos.clear()
-    UserGroups._qos[user] = "high"
-    result = UserGroups.get_qos_or_init(user)
-    assert result == "high"
-    mock_run.assert_not_called()
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_qos_or_init_returns_normal_on_failure(mock_run):
-    user = "user"
-    UserGroups._qos.clear()
-    mock_run.return_value = MagicMock(returncode=1, stdout="")
-    result = UserGroups.get_qos_or_init(user)
-    assert result == "normal"  # default QOS
-    assert UserGroups._qos[user] == "normal"
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_qos_or_init_returns_first_qos(mock_run):
-    user = "user"
-    UserGroups._qos.clear()
-    mock_run.return_value = MagicMock(returncode=0, stdout="premium,low")
-    result = UserGroups.get_qos_or_init(user)
-    assert result == "premium"
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_qos_or_init_returns_normal_on_empty_stdout(mock_run):
-    user = "user"
-    UserGroups._qos.clear()
-    mock_run.return_value = MagicMock(returncode=0, stdout="")
-    result = UserGroups.get_qos_or_init(user)
-    assert result == "normal"
-
-
-@patch("qq_lib.batch.slurm.queue.SlurmQueue.update")
-def test_slurm_queue_init_calls_update(mock_update):
-    # ensure update is called during initialization
-    queue = SlurmQueue("default")
-    assert queue._name == "default"
-    mock_update.assert_called_once()
-
-
-@patch("qq_lib.batch.slurm.queue.parse_slurm_dump_to_dictionary")
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_slurm_queue_update(mock_run, mock_parse):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "default"
-    mock_run.return_value = MagicMock(
-        returncode=0, stdout="PartitionName=default State=UP"
-    )
-    mock_parse.return_value = {"PartitionName": "default", "State": "UP"}
-    with patch.object(queue, "_set_job_numbers") as mock_set_jobs:
-        queue.update()
-    mock_run.assert_called_once()
-    mock_parse.assert_called_once_with("PartitionName=default State=UP")
-    mock_set_jobs.assert_called_once()
-    assert queue._info == {"PartitionName": "default", "State": "UP"}
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_slurm_queue_update_raises_on_failure(mock_run):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-    mock_run.return_value = MagicMock(returncode=1, stdout="")
-    with pytest.raises(QQError, match="Queue 'cpu' does not exist"):
-        queue.update()
-
-
-def test_slurm_queue_get_name():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-    result = queue.get_name()
-    assert result == "cpu"
-
-
-def test_slurm_queue_get_priority_returns_none_when_tier_missing():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"PriorityJobFactor": "5"}
-    result = queue.get_priority()
-    assert result is None
-
-
-def test_slurm_queue_get_priority_returns_none_when_job_factor_missing():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"PriorityTier": "2"}
-    result = queue.get_priority()
-    assert result is None
-
-
-def test_slurm_queue_get_priority_returns_combined_string():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"PriorityTier": "2", "PriorityJobFactor": "10"}
-    result = queue.get_priority()
-    assert result == "T2 (10)"
-
-
-def test_slurm_queue_get_total_jobs():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._running_jobs = 5
-    queue._queued_jobs = 3
-    queue._other_jobs = 2
-    result = queue.get_total_jobs()
-    assert result == 10
-
-
-def test_slurm_queue_get_running_jobs():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._running_jobs = 7
-    result = queue.get_running_jobs()
-    assert result == 7
-
-
-def test_slurm_queue_get_queued_jobs():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._queued_jobs = 4
-    result = queue.get_queued_jobs()
-    assert result == 4
-
-
-def test_slurm_queue_get_other_jobs():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._other_jobs = 2
-    result = queue.get_other_jobs()
-    assert result == 2
-
-
-def test_slurm_queue_get_max_walltime_converts_valid_time():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"MaxTime": "2-12:34:56"}
-    result = queue.get_max_walltime()
-    assert isinstance(result, timedelta)
-    assert result == timedelta(days=2, hours=12, minutes=34, seconds=56)
-
-
-def test_slurm_queue_get_max_nnodes_returns_int():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"MaxNodes": "8"}
-    result = queue.get_max_n_nodes()
-    assert result == 8
-
-
-def test_slurm_queue_get_max_nnodes_none():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {}
-    result = queue.get_max_n_nodes()
-    assert result is None
-
-
-def test_slurm_queue_get_max_nnodes_returns_none_if_invalid():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"MaxNodes": "invalid"}
-    result = queue.get_max_n_nodes()
-    assert result is None
-
-
-def test_slurm_queue_get_max_walltime_converts_simple_time():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"MaxTime": "10:00:00"}
-    result = queue.get_max_walltime()
-    assert result == timedelta(hours=10)
-
-
-def test_slurm_queue_get_max_walltime_returns_none_when_missing():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {}
-    result = queue.get_max_walltime()
-    assert result is None
-
-
-def test_slurm_queue_get_comment_returns_none():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    result = queue.get_comment()
-    assert result is None
-
-
-@pytest.mark.parametrize("state", ["DOWN", "INACTIVE", "MAINT", "ALLOCATED"])
-def test_slurm_queue_is_available_user_false_invalid_state(state):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": state}
-    result = queue.is_available_to_user("user")
-    assert result is False
-
-
-def test_slurm_queue_is_available_user_false_not_in_allow_accounts():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "AllowAccounts": "project_2,project_3"}
-    with patch.object(UserGroups, "get_accounts_or_init", return_value=["project_1"]):
-        result = queue.is_available_to_user("user1")
-    assert result is False
-
-
-def test_slurm_queue_is_available_user_false_in_deny_accounts():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "DenyAccounts": "project_1"}
-    with patch.object(UserGroups, "get_accounts_or_init", return_value=["project_1"]):
-        result = queue.is_available_to_user("user1")
-    assert result is False
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["qa"])
-def test_slurm_queue_is_available_user_false_not_in_allow_groups(mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "AllowGroups": "dev"}
-    result = queue.is_available_to_user("user1")
-    assert result is False
-    mock_groups.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-def test_slurm_queue_is_available_user_false_in_deny_groups(mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "DenyGroups": "dev"}
-    result = queue.is_available_to_user("user1")
-    assert result is False
-    mock_groups.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_qos_or_init", return_value="normal")
-def test_slurm_queue_is_available_user_false_qos_not_allowed(mock_qos, mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "AllowQos": "premium,high"}
-    result = queue.is_available_to_user("user1")
-    assert result is False
-    mock_groups.assert_called_once_with("user1")
-    mock_qos.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_qos_or_init", return_value="normal")
-def test_slurm_queue_is_available_user_false_qos_denied(mock_qos, mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP", "DenyQos": "normal"}
-    result = queue.is_available_to_user("user1")
-    assert result is False
-    mock_groups.assert_called_once_with("user1")
-    mock_qos.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_qos_or_init", return_value="normal")
-def test_slurm_queue_is_available_user_true_no_restrictions(mock_qos, mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": "UP"}
-    result = queue.is_available_to_user("user1")
-    assert result is True
-    mock_groups.assert_called_once_with("user1")
-    mock_qos.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_qos_or_init", return_value="normal")
-def test_slurm_queue_is_available_user_true_all_allows(mock_qos, mock_groups):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {
-        "State": "UP",
-        "AllowAccounts": "ALL",
-        "AllowGroups": "ALL",
-        "AllowQos": "ALL",
-    }
-    result = queue.is_available_to_user("user1")
-    assert result is True
-    mock_groups.assert_called_once_with("user1")
-    mock_qos.assert_called_once_with("user1")
-
-
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_groups_or_init", return_value=["dev"])
-@patch("qq_lib.batch.slurm.queue.UserGroups.get_qos_or_init", return_value="normal")
-def test_slurm_queue_is_available_user_true_all_allows_null_denies(
-    mock_qos, mock_groups
-):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {
-        "State": "UP",
-        "AllowAccounts": "ALL",
-        "DenyAccounts": "(null)",
-        "AllowGroups": "ALL",
-        "DenyGroups": "(null)",
-        "AllowQos": "ALL",
-        "DenyQos": "(null)",
-    }
-    result = queue.is_available_to_user("user1")
-    assert result is True
-    mock_groups.assert_called_once_with("user1")
-    mock_qos.assert_called_once_with("user1")
-
-
-def test_slurm_queue_get_destinations_returns_empty_list():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    result = queue.get_destinations()
-    assert result == []
-
-
-def test_slurm_queue_from_route_only_returns_false():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    result = queue.from_route_only()
-    assert result is False
-
-
-def test_slurm_queue_to_yaml_round_trip():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-
-    queue._info = {
-        "PartitionName": "cpu",
-        "AllowAccounts": "ALL",
-        "AllowQos": "ALL",
-        "DefaultTime": "1-00:00:00",
-        "MaxTime": "2-00:00:00",
-        "Nodes": "node1",
-        "PriorityJobFactor": "2",
-        "PriorityTier": "1",
-        "State": "UP",
-        "TRES": "cpu=768,mem=24300000M,node=1,billing=768",
-    }
-
-    result = queue.to_yaml()
-    parsed = yaml.load(result, Loader=yaml.SafeLoader)
-
-    assert parsed == queue._info
-
-
-@patch(
-    "qq_lib.batch.slurm.queue.default_resources_from_dict",
-    return_value="mocked_resources",
-)
-def test_slurm_queue_get_default_resources_calls_helper(mock_default):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {
-        "PartitionName": "cpu",
-        "DefMemPerCPU": "30800",
-        "DefaultTime": "1-00:00:00",
-        "MaxTime": "2-00:00:00",
-        "Nodes": "node1",
-        "AllowAccounts": "ALL",
-        "State": "UP",
-    }
-
-    result = queue.get_default_resources()
-
-    assert result == "mocked_resources"
-    mock_default.assert_called_once_with(
-        {
-            "PartitionName": "cpu",
-            "DefMemPerCPU": "30800",
-            "DefaultTime": "1-00:00:00",
-            "MaxTime": "2-00:00:00",
-            "Nodes": "node1",
-            "AllowAccounts": "ALL",
-            "State": "UP",
-        }
-    )
-
-
-@patch("qq_lib.batch.slurm.queue.logger.warning")
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_slurm_queue_set_job_numbers(mock_run, mock_warning):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-    mock_run.return_value = MagicMock(
-        returncode=0,
-        stdout="5 RUNNING\n2 CANCELLED\n3 PENDING\n\n2 SUSPENDED\n5 COMPLETED\n1 PREEMPTED\n",
-        stderr="",
-    )
-
-    queue._set_job_numbers()
-
-    assert queue._running_jobs == 5
-    assert queue._queued_jobs == 3
-    assert queue._other_jobs == 3
-    mock_warning.assert_not_called()
-
-
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_slurm_queue_set_job_numbers_raises_on_failure(mock_run):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-    mock_run.return_value = MagicMock(returncode=1, stderr="permission denied")
-    with pytest.raises(
-        QQError, match="Could not get job numbers for queue 'cpu': permission denied"
-    ):
-        queue._set_job_numbers()
-
-
-@patch("qq_lib.batch.slurm.queue.logger.warning")
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_slurm_queue_set_job_numbers_handles_invalid_lines(mock_run, mock_warning):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._name = "cpu"
-    mock_run.return_value = MagicMock(
-        returncode=0,
-        stdout="5 RUNNING\nabc PENDING\n",
-        stderr="",
-    )
-
-    queue._set_job_numbers()
-
-    assert queue._queued_jobs == 0
-    assert queue._running_jobs == 5
-    assert queue._other_jobs == 0
-    mock_warning.assert_called_once()
-
-
-@patch.object(SlurmQueue, "_set_job_numbers")
-def test_slurm_queue_from_dict_creates_instance(mock_set_jobs):
-    name = "cpu"
-    info = {"PartitionName": "cpu", "State": "UP", "MaxTime": "2-00:00:00"}
-
-    queue = SlurmQueue.from_dict(name, info)
-
-    assert isinstance(queue, SlurmQueue)
-    assert queue._name == "cpu"
-    assert queue._info == info
-    mock_set_jobs.assert_called_once_with()
-
-
-def test_slurm_queue_get_max_walltime_returns_none_when_unlimited():
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"MaxTime": "UNLIMITED"}
-
-    assert queue.get_max_walltime() is None
+from qq_lib.properties.size import Size
+
+
+@pytest.fixture
+def qqsim_cluster(request):
+    """
+    Karolina-like cluster; an indirect parameter overrides attributes of `qcpu`.
+    `{group}` in the attributes stands for the primary group of the current user.
+    """
+    cluster = default_slurm_cluster()
+    if extra := getattr(request, "param", None):
+        group = _primary_group(getpass.getuser())
+        extra = {k: v.format(group=group) for k, v in extra.items()}
+        server = cluster.servers[0]
+        queues = [
+            replace(q, extra=extra) if q.name == "qcpu" else q for q in server.queues
+        ]
+        cluster = replace(cluster, servers=[replace(server, queues=queues)])
+    return cluster
+
+
+@pytest.fixture
+def user(sim):
+    return sim.env["USER"]
+
+
+def _primary_group(user: str) -> str:
+    return grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name
+
+
+def test_partitions_and_their_jobs(sim, sbatch):
+    sbatch("-p", "qcpu", "wait.sh")
+    sbatch("-p", "qgpu", "wait.sh")
+    sim.wait_for_barrier("wait")
+    sim.pause("start")
+    sbatch("-p", "qcpu", "ok.sh")
+    sbatch("-p", "qcpu", "ok.sh")
+
+    queues = {q.get_name(): q for q in SlurmIT4I.get_queues()}
+
+    assert list(queues) == ["qcpu", "qcpu_long", "qgpu"]
+    qcpu = queues["qcpu"]
+    assert (qcpu.get_running_jobs(), qcpu.get_queued_jobs()) == (1, 2)
+    assert (qcpu.get_other_jobs(), qcpu.get_total_jobs()) == (0, 3)
+    assert queues["qgpu"].get_total_jobs() == 1
+    assert queues["qcpu_long"].get_total_jobs() == 0
+    sim.open_barrier("wait")
+
+
+@pytest.mark.usefixtures("sim")
+def test_partition_limits_and_defaults():
+    qcpu = SlurmQueue("qcpu")
+    qcpu_long = SlurmQueue("qcpu_long")
+    qgpu = SlurmQueue("qgpu")
+
+    assert qcpu.get_priority() == "T1 (1)"
+    assert qgpu.get_priority() == "T2 (1)"
+    assert qcpu.get_max_walltime() == timedelta(hours=48)
+    assert qcpu.get_max_n_nodes() is None
+    assert qcpu_long.get_max_n_nodes() == 2
+    assert qcpu.get_default_resources().walltime == "24:00:00"
+    assert qcpu_long.get_default_resources().walltime is None
+    assert qcpu.get_comment() is None
+    assert qcpu.get_destinations() == []
+    assert not qcpu.from_route_only()
+    assert yaml.safe_load(qcpu.to_yaml())["PartitionName"] == "qcpu"
 
 
 @pytest.mark.parametrize(
-    "info, accounts",
-    [
-        # one of the user's accounts is allowed
-        (
-            {"State": "UP", "AllowAccounts": "project_465000123,project_2"},
-            ["project_465000123"],
-        ),
-        # one of the user's accounts is not denied
-        ({"State": "UP", "DenyAccounts": "project_1"}, ["project_1", "project_2"]),
-        # the user's accounts could not be determined
-        ({"State": "UP", "AllowAccounts": "project_1"}, []),
-    ],
+    "qqsim_cluster",
+    [{"MaxTime": "UNLIMITED", "PriorityTier": "", "DefMemPerCPU": "1920"}],
+    indirect=True,
 )
-def test_slurm_queue_is_available_user_true_with_account_restrictions(info, accounts):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = info
+@pytest.mark.usefixtures("sim")
+def test_partition_without_limits():
+    qcpu = SlurmQueue("qcpu")
 
-    with (
-        patch.object(UserGroups, "get_groups_or_init", return_value=["dev"]),
-        patch.object(UserGroups, "get_qos_or_init", return_value="normal"),
-        patch.object(UserGroups, "get_accounts_or_init", return_value=accounts),
-    ):
-        assert queue.is_available_to_user("user1") is True
+    assert qcpu.get_max_walltime() is None
+    assert qcpu.get_priority() is None
+    assert qcpu.get_default_resources().mem_per_cpu == Size(1920, "mb")
 
 
-@patch("qq_lib.batch.slurm.queue.subprocess.run")
-def test_user_groups_get_accounts_or_init_parses_sacctmgr_output(mock_run):
-    UserGroups._accounts.clear()
-    mock_run.return_value = MagicMock(
-        returncode=0, stdout="project_1\nPROJECT_2\nproject_1\n"
-    )
-
-    try:
-        assert UserGroups.get_accounts_or_init("user1") == ["project_1", "project_2"]
-        assert UserGroups.get_accounts_or_init("user1") == ["project_1", "project_2"]
-        mock_run.assert_called_once()
-    finally:
-        UserGroups._accounts.clear()
+@pytest.mark.usefixtures("sim")
+def test_unknown_partition():
+    with pytest.raises(QQError, match="Queue 'nonexistent' does not exist"):
+        SlurmQueue("nonexistent")
 
 
-@pytest.mark.parametrize("state", ["DRAIN", "DOWN", "INACTIVE"])
-def test_slurm_queue_is_available_user_false_when_partition_not_accepting_jobs(state):
-    queue = SlurmQueue.__new__(SlurmQueue)
-    queue._info = {"State": state}
+def test_partitions_cannot_be_listed_when_slurm_fails(sim):
+    sim.fail("scontrol", stderr="slurm_load_partitions error: Socket timed out")
 
-    assert queue.is_available_to_user("user1") is False
+    with pytest.raises(QQError, match="Could not retrieve information about queues"):
+        SlurmIT4I.get_queues()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="BUG-007: a failure of squeue is hidden by the exit code of 'uniq -c'",
+)
+def test_job_numbers_cannot_be_obtained_when_slurm_fails(sim):
+    sim.fail("squeue", stderr="slurm_load_jobs error: Socket timed out")
+
+    with pytest.raises(QQError, match="Could not get job numbers for queue 'qcpu'"):
+        SlurmQueue("qcpu")
+
+
+def test_partition_without_restrictions_is_available(user):
+    assert SlurmQueue("qcpu").is_available_to_user(user)
+
+
+@pytest.mark.parametrize(
+    ("qqsim_cluster", "available"),
+    [
+        ({"State": "DRAIN"}, False),
+        ({"State": "DOWN"}, False),
+        ({"AllowAccounts": "proj-2,proj-3"}, False),
+        ({"AllowAccounts": "proj-2,PROJ-1"}, True),
+        ({"DenyAccounts": "proj-1"}, False),
+        ({"DenyAccounts": "proj-2"}, True),
+        ({"AllowGroups": "nobody-group"}, False),
+        ({"AllowGroups": "nobody-group,{group}"}, True),
+        ({"DenyGroups": "{group}"}, False),
+        ({"DenyQos": "normal"}, False),
+        ({"AllowQos": "high,urgent"}, False),
+        ({"AllowQos": "high,normal"}, True),
+    ],
+    indirect=["qqsim_cluster"],
+)
+def test_partition_restrictions(user, available):
+    assert SlurmQueue("qcpu").is_available_to_user(user) == available
+
+
+@pytest.mark.parametrize(
+    "qqsim_cluster", [{"AllowAccounts": "proj-2", "AllowQos": "normal"}], indirect=True
+)
+def test_restrictions_that_cannot_be_checked_are_ignored(sim, user):
+    # without sacctmgr, the accounts of the user are unknown and the QOS is assumed normal
+    sim.fail("sacctmgr", times=2)
+
+    assert SlurmQueue("qcpu").is_available_to_user(user)

@@ -116,7 +116,7 @@ def test_output_is_available_while_the_job_runs(sim, job_dir):
         ),
         (["--constraint=nvme", "ok.sh"], "Invalid feature specification"),
         (
-            ["--cpus-per-task=64", "ok.sh"],
+            ["--cpus-per-task=256", "ok.sh"],
             "Requested node configuration is not available",
         ),
         (["--dependency=afterok:99", "ok.sh"], "Job dependency problem"),
@@ -303,8 +303,8 @@ def test_scontrol_shows_partitions_nodes_and_config(sim, job_dir):
     assert partitions[0]["Nodes"] == "cn[1-3]"
     assert partitions[0]["MaxTime"] == "2-00:00:00"
     assert partitions[0]["DefaultTime"] == "1-00:00:00"
-    assert (node["CPUAlloc"], node["CPUTot"], node["State"]) == ("4", "16", "MIXED")
-    assert node["CfgTRES"] == "cpu=16,mem=131072M,billing=16,gres/gpu=8"
+    assert (node["CPUAlloc"], node["CPUTot"], node["State"]) == ("4", "128", "MIXED")
+    assert node["CfgTRES"] == "cpu=128,mem=1048576M,billing=128,gres/gpu=8"
     assert node["AllocTRES"].endswith("gres/gpu=2")
     assert "DefMemPerCPU            = 1000" in config
     sim.open_barrier("wait")
@@ -336,7 +336,7 @@ def test_lumi_counts_hardware_threads(sim, job_dir):
 
     assert (node["CPUAlloc"], node["CPUTot"], node["ThreadsPerCore"]) == (
         "4",
-        "16",
+        "256",
         "2",
     )
     assert sim.run(["lumi-allocations"], cwd=job_dir).returncode == 0

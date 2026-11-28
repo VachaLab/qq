@@ -286,9 +286,11 @@ def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
     """
     A small Slurm cluster used by default for Slurm tests.
 
-    For "slurm-it4i" (Karolina-like): partitions `qcpu`, `qcpu_long` and `qgpu`, CPU nodes
-    `cn1` to `cn3` and a GPU node `acn1` reserved for `qgpu`. For "slurm-lumi": partitions
-    `small`, `standard` and `small-g`, nodes counting two hardware threads per core.
+    For "slurm-it4i" (Karolina-like): partitions `qcpu`, `qcpu_long` and `qgpu`, 128-core
+    CPU nodes `cn1` to `cn3` and a GPU node `acn1` with 8 GPUs reserved for `qgpu`. For
+    "slurm-lumi": partitions `small`, `standard` and `small-g`, 128-core CPU nodes `nid001`
+    to `nid003` and a GPU node `nid005`, all counting two hardware threads per core.
+    The nodes are as large as the real ones because qq requests whole nodes by default.
     Jobs must name an account (`proj-1` for every user).
     """
     if kind == "slurm-lumi":
@@ -311,8 +313,8 @@ def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
         nodes = [
             NodeConfig(
                 name=f"nid00{i}",
-                ncpus=8,
-                mem="32gb",
+                ncpus=128,
+                mem="256gb",
                 scratch_local=None,
                 threads_per_core=2,
             )
@@ -320,9 +322,9 @@ def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
         ] + [
             NodeConfig(
                 name="nid005",
-                ncpus=8,
-                mem="64gb",
-                ngpus=4,
+                ncpus=64,
+                mem="512gb",
+                ngpus=8,
                 scratch_local=None,
                 threads_per_core=2,
                 queue="small-g",
@@ -346,8 +348,8 @@ def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
         nodes = [
             NodeConfig(
                 name=f"cn{i}",
-                ncpus=16,
-                mem="64gb",
+                ncpus=128,
+                mem="256gb",
                 scratch_local=None,
                 properties=["amd"],
             )
@@ -355,8 +357,8 @@ def default_slurm_cluster(kind: str = "slurm-it4i") -> ClusterConfig:
         ] + [
             NodeConfig(
                 name="acn1",
-                ncpus=16,
-                mem="128gb",
+                ncpus=128,
+                mem="1024gb",
                 ngpus=8,
                 scratch_local=None,
                 queue="qgpu",
