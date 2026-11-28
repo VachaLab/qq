@@ -368,13 +368,9 @@ def test_submission_from_local_storage_on_the_current_host_is_allowed(sim, scrip
             ),
             "'work-size-per-cpu' requires",
         ),
-        pytest.param(
+        (
             Resources(nnodes=0, ncpus=1, mem="1gb"),
             "'nnodes' cannot be 0",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="BUG-002: nnodes=0 is reported as an undefined attribute",
-            ),
         ),
         (Resources(ncpus=1, mem="1gb"), "'nnodes' should not be undefined"),
     ],

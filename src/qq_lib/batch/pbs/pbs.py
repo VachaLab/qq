@@ -799,7 +799,7 @@ class PBS(BatchInterface[PBSJob, PBSQueue, PBSNode]):
         trans_res = []
 
         # sanity checking per-chunk resources
-        if not res.nnodes:
+        if res.nnodes is None:
             raise QQError(
                 "Attribute 'nnodes' should not be undefined. This is a bug, please report it"
             )
