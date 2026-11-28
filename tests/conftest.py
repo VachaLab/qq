@@ -54,17 +54,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         )
 
 
-@pytest.fixture(autouse=True)
-def reset_process_state():
-    """
-    Forget what qq remembers for the lifetime of the process after each test.
-
-    qq caches the guessed batch system, PBS remembers that an operation on shared
-    storage failed, and both backends cache the availability of queues and the groups,
-    accounts and QOS of users. Without resetting these, one test could change the
-    behavior of later tests.
-    """
-    yield
+def _reset_process_state() -> None:
+    """Forget what qq remembers for the lifetime of the process."""
     from qq_lib.batch.interface.interface import _BatchMeta
     from qq_lib.batch.pbs import PBS
     from qq_lib.batch.pbs.node import QueuesAvailability
@@ -79,6 +70,25 @@ def reset_process_state():
     UserGroups._groups = {}
     UserGroups._qos = {}
     UserGroups._accounts = {}
+
+
+@pytest.fixture(autouse=True)
+def reset_process_state():
+    """
+    Forget what qq remembers for the lifetime of the process before and after each test.
+
+    qq caches the guessed batch system, PBS remembers that an operation on shared
+    storage failed, and both backends cache the availability of queues and the groups,
+    accounts and QOS of users. Without resetting these, one test could change the
+    behavior of later tests.
+
+    Resetting before the test matters as well: importing qq's command line interface
+    guesses the batch system to build help texts, and when that happens while the test
+    modules are collected, the guess is made with the real PATH of the machine.
+    """
+    _reset_process_state()
+    yield
+    _reset_process_state()
 
 
 @pytest.fixture

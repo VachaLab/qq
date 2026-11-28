@@ -5,7 +5,12 @@
 Helpers for tests that submit qq jobs to the simulated batch system.
 """
 
+import os
+import pty
 import re
+import select
+import subprocess
+import time
 from typing import TYPE_CHECKING
 
 from qq_lib.core.config import CFG
@@ -67,3 +72,92 @@ def job_env(path: Path) -> dict[str, str]:
 def files(directory: Path) -> set[str]:
     """Paths of all files and directories in `directory`, relative to it."""
     return {str(p.relative_to(directory)) for p in directory.rglob("*")}
+
+
+def job_in_state(sim, qq, directory: Path, state: str, *directives: str) -> str:
+    """
+    Submit a job from `directory` to the `cpu` queue and bring it into a state.
+
+    States: "queued" and "booting" (both hold all later jobs at the same point
+    of their life cycle), "running" (the script waits at a barrier named after
+    the directory until `sim.open_barrier` is called), "finished" and "failed".
+    Returns the ID of the job.
+    """
+    body = {
+        "running": f"qqsim-barrier {directory.name}",
+        "failed": "exit 3",
+    }.get(state, "")
+    write_script(directory, body, "queue cpu", "ncpus 1", *directives)
+    match state:
+        case "queued":
+            sim.pause("start")
+        case "booting":
+            sim.pause("exec")
+    job_id = submitted_id(qq("submit", "job.sh", cwd=directory))
+    match state:
+        case "booting":
+            sim.wait_for(job_id, "R")
+        case "running":
+            sim.wait_for_barrier(directory.name)
+        case "finished" | "failed":
+            sim.wait_for(job_id, "F")
+    return job_id
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
+
+
+def run_in_terminal(
+    argv: list[str],
+    env: dict[str, str],
+    cwd: Path,
+    answers: dict[str, str],
+    timeout: float = 20,
+) -> tuple[int, str]:
+    """
+    Run a command in a pseudo-terminal, like a user at a keyboard.
+
+    Whenever one of the keys of `answers` (e.g. a prompt) appears in the output,
+    the corresponding value is typed. Returns the exit code and the whole output
+    without terminal control sequences.
+    """
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        argv,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env | {"COLUMNS": "200", "TERM": "xterm", "NO_COLOR": "1"},
+        cwd=cwd,
+        start_new_session=True,
+    )
+    os.close(slave)
+    output = b""
+    answered = 0
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:  # the terminal closes when the process exits
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                text = _ANSI.sub("", output.decode(errors="replace"))
+                for prompt, answer in answers.items():
+                    if text.count(prompt) > answered:
+                        os.write(master, answer.encode())
+                        answered += 1
+            elif process.poll() is not None:
+                break
+        else:
+            process.kill()
+            raise TimeoutError(
+                f"{argv} did not finish:\n{output.decode(errors='replace')}"
+            )
+        return process.wait(timeout), _ANSI.sub("", output.decode(errors="replace"))
+    finally:
+        os.close(master)
