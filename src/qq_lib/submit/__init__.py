@@ -12,9 +12,10 @@ job metadata, and hand off execution to the batch system.
 lines) and normalizes them into structured submission parameters such as
 resources, dependencies, file include/exclude rules and loop-job fields.
 
-`Submitter` validates the script, prevents accidental duplicate submissions,
-constructs the qq info file, sets up environment variables needed by `qq run`,
-and finally invokes the batch system's submission mechanism.
+`Submitter` validates the script, tells whether the job continues a previous
+loop or continuous job (so that the caller can refuse accidental duplicate
+submissions), constructs the qq info file, sets up environment variables needed
+by `qq run`, and finally invokes the batch system's submission mechanism.
 
 `SubmitterFactory` coordinates command-line arguments with script-embedded
 directives, merges and resolves resources, determines the batch system and
