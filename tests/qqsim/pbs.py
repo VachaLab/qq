@@ -1,3 +1,6 @@
+# Released under MIT License.
+# Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
+
 """
 Emulation of the PBS Pro client commands used by qq: `qsub`, `qstat`, `qdel` and `pbsnodes`.
 

@@ -1,3 +1,6 @@
+# Released under MIT License.
+# Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
+
 """
 Emulation of the Slurm client commands used by qq: `sbatch`, `scancel`, `squeue`,
 `sacct`, `scontrol` and `sacctmgr`, plus the marker commands `it4ifree` and

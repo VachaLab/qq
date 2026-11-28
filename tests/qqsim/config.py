@@ -1,3 +1,6 @@
+# Released under MIT License.
+# Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
+
 """
 Configuration of a simulated cluster: servers, queues, nodes and timing.
 
