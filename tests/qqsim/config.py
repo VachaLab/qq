@@ -186,6 +186,7 @@ def default_pbs_cluster() -> ClusterConfig:
     Server `pbs1.qqsim` has CPU nodes `node1` and `node2` and a GPU node `gpu1`, a routing
     queue `default` that sends jobs to `cpu`, and a `gpu` queue limited to the GPU node.
     Server `pbs2.qqsim` is a second server with one node, for tests of `--server`.
+    `frontend.qqsim` is an additional host reachable over ssh.
     """
     return ClusterConfig(
         servers=[
@@ -240,4 +241,5 @@ def default_pbs_cluster() -> ClusterConfig:
                 nodes=[NodeConfig(name="m1", ncpus=4, mem="16gb")],
             ),
         ],
+        extra_hosts=["frontend.qqsim"],
     )

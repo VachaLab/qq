@@ -29,6 +29,7 @@ from .protocol import Request, Response
 from .server import SocketServer, command_handlers, dispatch
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from types import TracebackType
 
     from .core import CommandRecord
@@ -413,6 +414,10 @@ class Simulator:
     def expire_walltime(self, job_id: str) -> None:
         """Kill a running job as if it exceeded its walltime."""
         self.core.expire_walltime(job_id)
+
+    def set_estimate(self, job_id: str, start: datetime, nodes: list[str]) -> None:
+        """Make the scheduler report an estimated start time and nodes for a queued job."""
+        self.core.set_estimate(job_id, start, nodes)
 
     def set_usage(
         self, job_id: str, cpupercent: int | None = None, mem: str | None = None

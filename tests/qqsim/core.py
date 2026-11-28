@@ -143,6 +143,9 @@ class Job:
     scratch_dir: Path | None = None
     cpupercent: int = 0
     mem_used_kb: int = 0
+    # start time and nodes predicted by the scheduler for a queued job
+    estimated_start: datetime | None = None
+    estimated_nodes: list[str] = field(default_factory=list)
     completed_at: float | None = None
 
     @property
@@ -380,6 +383,12 @@ class Core:
                 self.unreachable_hosts.discard(host)
             else:
                 self.unreachable_hosts.add(host)
+
+    def set_estimate(self, job_id: str, start: datetime, nodes: list[str]) -> None:
+        with self.lock:
+            job = self.require_job(job_id)
+            job.estimated_start = start
+            job.estimated_nodes = list(nodes)
 
     def set_usage(self, job_id: str, cpupercent: int | None, mem: str | None) -> None:
         with self.lock:

@@ -2,7 +2,8 @@
 Emulation of the PBS Pro client commands used by qq: `qsub`, `qstat`, `qdel` and `pbsnodes`.
 
 The commands parse their arguments like the real ones and reject what they do not
-understand. Their output follows the PBS Pro formats for the options qq uses
+understand. Like the real tools (which use glibc's getopt), `qstat`, `qdel` and `pbsnodes`
+accept options after positional arguments; `qsub` stops at the script. Their output follows the PBS Pro formats for the options qq uses
 (`qstat -f -w`, `qstat -Q -f -w`, `pbsnodes -a`, `pbsnodes -v`).
 """
 
@@ -422,7 +423,7 @@ def qstat(core: Core, req: Request) -> Response:
 
 def _qstat(core: Core, req: Request, response: Response) -> None:
     try:
-        opts, args = getopt.getopt(req.argv, "fxwtQu:")
+        opts, args = getopt.gnu_getopt(req.argv, "fxwtQu:")
     except getopt.GetoptError as e:
         raise _Rejected(
             f"qstat: {e}\nusage: qstat [-f] [-x] [-w] [-t] [-u user] [job_id...]", 2
@@ -586,6 +587,16 @@ def _job_block(job: Job) -> str:
         attrs.append(("Exit_status", str(job.exit_status)))
     if job.obittime is not None:
         attrs.append(("obittime", format_pbs_time(job.obittime)))
+    if job.state == "Q" and job.estimated_start is not None:
+        attrs += [
+            (
+                "estimated.exec_vnode",
+                "+".join(
+                    f"({n}:ncpus={job.total('ncpus')})" for n in job.estimated_nodes
+                ),
+            ),
+            ("estimated.start_time", format_pbs_time(job.estimated_start)),
+        ]
     attrs += [
         ("eligible_time", "00:00:00"),
         ("run_count", "1" if job.stime is not None else "0"),
@@ -730,7 +741,7 @@ def qdel(core: Core, req: Request) -> Response:
 
 def _qdel(core: Core, req: Request, response: Response) -> None:
     try:
-        opts, args = getopt.getopt(req.argv, "W:")
+        opts, args = getopt.gnu_getopt(req.argv, "W:")
     except getopt.GetoptError as e:
         raise _Rejected(
             f"qdel: {e}\nusage: qdel [-W force] job_identifier...", 2
@@ -773,7 +784,7 @@ def pbsnodes(core: Core, req: Request) -> Response:
 
 def _pbsnodes(core: Core, req: Request, response: Response) -> None:
     try:
-        opts, args = getopt.getopt(req.argv, "avs:")
+        opts, args = getopt.gnu_getopt(req.argv, "avs:")
     except getopt.GetoptError as e:
         raise _Rejected(
             f"pbsnodes: {e}\nusage: pbsnodes [-a | -v node...] [-s server]", 2
