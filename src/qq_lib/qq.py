@@ -12,7 +12,6 @@ from qq_lib.go.cli import go
 from qq_lib.info.cli import info
 from qq_lib.jobs.cli import jobs
 from qq_lib.kill.cli import kill
-from qq_lib.killall.cli import killall
 from qq_lib.nodes.cli import nodes
 from qq_lib.queues.cli import queues
 from qq_lib.respawn.cli import respawn
@@ -71,7 +70,6 @@ cli.add_command(jobs)
 cli.add_command(stat)
 cli.add_command(cd)
 cli.add_command(sync)
-cli.add_command(killall)
 cli.add_command(queues)
 cli.add_command(nodes)
 cli.add_command(shebang)

@@ -205,11 +205,3 @@ def test_failed_kill_is_reported(sim, qq, job_dir):
     assert result.logged(f"Failed to kill job '{job_id}'", "ERROR")
     assert sim.job(job_id).state == "Q"
     assert info(job_dir).info.job_state == NaiveState.QUEUED
-
-
-@pytest.mark.usefixtures("sim")
-def test_killall_points_to_kill_all(qq, tmp_path):
-    result = qq("killall", "--force", cwd=tmp_path)
-
-    assert result.exit_code == CFG.exit_codes.default
-    assert result.logged("This command has been removed. Use `qq kill --all` instead.")
