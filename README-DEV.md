@@ -28,7 +28,7 @@ The workflow tests in `tests/e2e` are user scenarios. Each scenario runs qq only
 uv run pytest -m e2e -n auto
 ```
 
-CI runs the default suite in `.github/workflows/ci.yml` and the workflow tests in `.github/workflows/e2e.yml`. Pre-commit runs only the default suite.
+CI runs the default suite in `.github/workflows/tests.yml` and the workflow tests in `.github/workflows/e2e.yml`. Pre-commit runs only the default suite.
 
 You can also try qq by hand against the simulator. This opens a shell with the fake batch commands and `qq` on `PATH`:
 
