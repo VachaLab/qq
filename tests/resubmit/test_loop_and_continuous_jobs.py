@@ -122,10 +122,6 @@ def test_loop_job_with_a_custom_archive(sim, qq, job_dir):
     assert not (job_dir / "storage").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-009: archive formats that are not printf patterns are not refused",
-)
 @pytest.mark.parametrize("source", ["directive", "option"])
 def test_archive_format_that_is_not_a_printf_pattern_is_refused(
     sim, qq, job_dir, source

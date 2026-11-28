@@ -200,10 +200,8 @@ class SubmitterFactory:
             or CFG.loop_jobs.archive_format
         )
         if not is_printf_pattern(archive_format):
-            logger.warning(
-                f"Archive format '{archive_format}' is not a printf-style pattern. "
-                "Archive formats that are not printf-style patterns will not be supported in qq v0.15. "
-                "If you have concerns about this, please open an issue at https://github.com/VachaLab/qq/issues."
+            raise QQError(
+                f"Archive format '{archive_format}' is not a printf-style pattern such as 'job%04d'"
             )
 
         return LoopInfo(

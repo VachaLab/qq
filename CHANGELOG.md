@@ -1,5 +1,6 @@
 ## Version 0.15.0
 
+- **BREAKING CHANGE:** As announced in qq v0.14, archive formats now MUST be printf-style patterns.
 - Scratch root on Karolina and LUMI is now configurable.
 
 ### Bug fixes
