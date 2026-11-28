@@ -580,20 +580,6 @@ class JobsPresenter:
         """
         return JobsPresenter._color(string, CFG.jobs_presenter.main_style, bold)
 
-    @staticmethod
-    def _secondary_color(string: str, bold: bool = False) -> str:
-        """
-        Apply the secondary presenter color with optional bold styling.
-
-        Args:
-            string: String to format.
-            bold: Whether to apply bold formatting.
-
-        Returns:
-            ANSI-colored Rich Text object in secondary color.
-        """
-        return JobsPresenter._color(string, CFG.jobs_presenter.secondary_style, bold)
-
 
 @dataclass
 class JobsStatistics:

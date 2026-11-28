@@ -15,7 +15,6 @@ from qq_lib.core.common import (
     expand_paths,
     get_info_file,
     hhmmss_to_duration,
-    is_printf_pattern,
 )
 from qq_lib.core.config import CFG
 from qq_lib.core.error import QQError
@@ -445,19 +444,14 @@ class Submitter:
         """
         Create a pattern for archived files in the specified cycle.
 
-        If the archive_format is not a printf pattern, returns an empty string.
-
         Args:
-            archive_format: The provided archive format.
+            archive_format: The printf-style archive format.
             cycle: Cycle number to use.
 
         Returns:
-            The pattern or an empty string if the archive format is not a printf pattern.
+            The archive format with the cycle number filled in.
         """
-        if is_printf_pattern(archive_format):
-            return archive_format % cycle
-
-        return ""
+        return archive_format % cycle
 
     def _has_valid_shebang(self, script: Path) -> bool:
         """

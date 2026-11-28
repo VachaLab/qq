@@ -195,14 +195,6 @@ class Navigator(Operator):
         """Check if the job is in an unknown or inconsistent state."""
         return self._state in {RealState.UNKNOWN, RealState.IN_AN_INCONSISTENT_STATE}
 
-    def _is_exiting_successfully(self) -> bool:
-        """
-        Check whether the job is currently successfully exiting.
-        """
-        return (
-            self._state == RealState.EXITING and self._informer.info.job_exit_code == 0
-        )
-
     def _is_suspended(self) -> bool:
         """Check if the job is currently suspended."""
         return self._state == RealState.SUSPENDED

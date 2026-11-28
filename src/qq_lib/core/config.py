@@ -32,11 +32,6 @@ class FileSuffixes:
     # Suffix for captured stderr.
     stderr: str = ".err"
 
-    @property
-    def all_suffixes(self) -> list[str]:
-        """List of all file suffixes."""
-        return [self.qq_info, self.qq_out, self.stdout, self.stderr]
-
 
 @dataclass(frozen=True)
 class EnvironmentVariables:
