@@ -17,7 +17,12 @@ from qq_lib.properties.resources import Resources
 from qq_lib.properties.states import NaiveState
 
 
-def _render(naive_state: NaiveState, batch_state: str, exit_code: int | None) -> str:
+def _render(
+    naive_state: NaiveState,
+    batch_state: str,
+    exit_code: int | None,
+    node: str = "node1.qqsim",
+) -> str:
     """Render the full information panel of a job whose states are given."""
     info = Info(
         batch_system=PBS,
@@ -36,8 +41,8 @@ def _render(naive_state: NaiveState, batch_state: str, exit_code: int | None) ->
         stderr_file="job.err",
         resources=Resources(nnodes=1, ncpus=1),
         start_time=datetime(2026, 1, 1, 10, 1),
-        main_node="node1.qqsim",
-        all_nodes=["node1.qqsim"],
+        main_node=node,
+        all_nodes=[node],
         completion_time=datetime(2026, 1, 1, 10, 2)
         if naive_state in {NaiveState.FINISHED, NaiveState.FAILED, NaiveState.KILLED}
         else None,
@@ -82,6 +87,15 @@ def test_history_names_how_the_job_ended(naive_state, exit_code, row):
     output = _render(naive_state, "F", exit_code)
 
     assert row in output
+
+
+def test_long_node_name_is_shown_whole():
+    node = "runner" + "x" * 60 + ".cloudapp.net"
+
+    output = _render(NaiveState.RUNNING, "R", None, node)
+
+    # the name does not fit on one line, so it is wrapped, not cut
+    assert f"on'{node}'" in "".join(output.replace("│", "").split())
 
 
 def format_dir(path: Path, cwd: Path, max_length: int = 1000) -> str:

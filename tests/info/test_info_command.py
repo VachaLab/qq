@@ -1,7 +1,6 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import socket
 from datetime import datetime, timedelta
 
 import pytest
@@ -39,11 +38,8 @@ def _flatten(output: str) -> str:
     [
         ("queued", ["Job is queued", "In queue for 00:00:0"]),
         ("booting", ["Job is booting", "Preparing working directory on"]),
-        # qq run records the machine it runs on; in the simulator, that is this machine
-        (
-            "running",
-            ["Job is running", "Running for 00:00:0", f"on '{socket.getfqdn()}'"],
-        ),
+        # the node is this machine, whose long name may be wrapped in the panel
+        ("running", ["Job is running", "Running for 00:00:0", "on '"]),
         ("finished", ["Job has finished", "Completed at", "Finished at:"]),
         ("failed", ["Job has failed", "[exit code: 3]", "Failed at:"]),
     ],

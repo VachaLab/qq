@@ -393,7 +393,9 @@ class Presenter:
 
         table = Table(show_header=False, box=None, padding=(0, 1))
         table.add_column(justify="right", style=CFG.presenter.key_style)
-        table.add_column(justify="left", style=CFG.presenter.value_style)
+        table.add_column(
+            justify="left", style=CFG.presenter.value_style, overflow="fold"
+        )
 
         table.add_row("Job state:", Text(message, style=f"{state.color} bold"))
         if details.strip():
