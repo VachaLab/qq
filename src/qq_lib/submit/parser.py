@@ -130,7 +130,9 @@ class Parser:
                             else value
                         )
                     except ValueError:
-                        self._options[snake_case_key] = value
+                        raise QQError(
+                            f"Value '{value}' of option '{key}' in '{self._script!s}' is not an integer"
+                        ) from None
                 else:
                     raise QQError(
                         f"Unknown qq submit option '{key}' in '{self._script!s}': {line.strip()}.\nKnown options are '{' '.join(self._known_options)}'"

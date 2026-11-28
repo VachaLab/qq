@@ -565,10 +565,6 @@ def test_job_without_info_file_that_cannot_be_killed(sim, qq, job_dir):
     assert sim.jobs()[0].state == "Q"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-015: a value that is not a number fails as an internal error or as undefined",
-)
 @pytest.mark.parametrize(
     "directives", [["ncpus eight"], ["job-type loop", "loop-end ten"]]
 )
