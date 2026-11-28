@@ -18,6 +18,9 @@ if any(name == "qq_lib" or name.startswith("qq_lib.") for name in sys.modules):
 TEST_CONFIG = Path(__file__).parent / "qq_test_config.toml"
 os.environ["QQ_CONFIG"] = str(TEST_CONFIG)
 
+# fixtures for tests using the simulated batch system (`sim`, `qqsim_cluster`)
+pytest_plugins = ["qqsim.pytest_plugin"]
+
 # external programs the test suite cannot run without
 REQUIRED_PROGRAMS = ["bash", "rsync"]
 
