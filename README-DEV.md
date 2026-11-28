@@ -12,7 +12,7 @@ uv run python scripts/installation/build.py <version> --output dist/installation
 
 where `<version>` is the release tag without the leading `v`. The release workflow does this automatically. The scripts are tested in `tests/installation`, which requires `curl`, `rsync`, and optionally `zsh` and `fish`.
 
-# Tests
+## Tests
 
 qq has three kinds of tests. None of them use a real batch system. They all run qq against `qqsim`, a simulated batch system in `tests/qqsim/`. It provides fake `qsub`, `qstat`, `sbatch`, `squeue` and the other batch commands for PBS and for the IT4I and LUMI flavors of Slurm, and it runs the submitted jobs on the local machine. The tests replace `PATH` and the environment with their own, so they can safely be run on a cluster frontend or inside a job.
 
