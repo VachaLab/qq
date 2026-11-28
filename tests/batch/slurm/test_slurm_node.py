@@ -96,10 +96,6 @@ def test_lumi_nodes_report_cores_not_hardware_threads(sim, sbatch):
     sim.open_barrier("wait")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-006: AvailableFeatures=(null) of nodes without features is taken for a feature",
-)
 @pytest.mark.parametrize("qqsim_cluster", ["slurm-lumi"], indirect=True)
 @pytest.mark.usefixtures("sim")
 def test_node_without_features_has_no_properties():

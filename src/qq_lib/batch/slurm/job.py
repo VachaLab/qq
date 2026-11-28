@@ -175,7 +175,7 @@ class SlurmJob(BatchJobInterface):
         return (time, node_list)
 
     def get_main_node(self) -> str | None:
-        if (main_node := self._info.get("BatchHost")) and "None" not in main_node:
+        if main_node := self._get_nodes_property("BatchHost"):
             return main_node
 
         # if BatchHost does not exist, use the first node from NodeList
@@ -185,7 +185,7 @@ class SlurmJob(BatchJobInterface):
         return None
 
     def get_nodes(self) -> list[str] | None:
-        if (node_list := self._info.get("NodeList")) and "None" not in node_list:
+        if node_list := self._get_nodes_property("NodeList"):
             return SlurmJob._expand_node_list(node_list)
 
         return None
@@ -193,7 +193,7 @@ class SlurmJob(BatchJobInterface):
     def get_short_nodes(self) -> list[str] | None:
         # treat all nodes a single node, without expanding
         # this assumes that get_short_nodes is only used in qq jobs and qq stat
-        if (node_list := self._info.get("NodeList")) and "None" not in node_list:
+        if node_list := self._get_nodes_property("NodeList"):
             return [node_list]
 
         return None
@@ -634,3 +634,18 @@ class SlurmJob(BatchJobInterface):
         info[target_key] = (
             value if value not in (None, "None", "", "0") else info.get(req_key, "0")
         )
+
+    def _get_nodes_property(self, property: str) -> str | None:
+        """
+        Return a property listing nodes, or None if no nodes are assigned.
+
+        Jobs without nodes are reported as '(null)' by scontrol and as 'None assigned' by sacct.
+        """
+        if (
+            not (nodes := self._info.get(property))
+            or nodes == "(null)"
+            or "None" in nodes
+        ):
+            return None
+
+        return nodes

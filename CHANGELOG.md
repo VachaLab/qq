@@ -9,6 +9,7 @@
 - Requesting zero nodes on PBS prints a clearer error.
 - Fixed `qq kill --force` potentially not killing the job on Slurm.
 - Allow submission of jobs from directories containing spaces on Slurm.
+- Properly parse `(null)` in Slurm `NodeList` and `AvailableFeatures`.
 
 ### Internal changes
 

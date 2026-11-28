@@ -54,10 +54,6 @@ def test_queued_job(sim, sbatch, job_dir):
     assert not job.is_unreachable()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-006: NodeList=(null) of pending jobs is taken for a node name",
-)
 def test_queued_job_has_no_nodes(sim, sbatch):
     sim.pause("start")
     job = SlurmJob(sbatch("ok.sh"))

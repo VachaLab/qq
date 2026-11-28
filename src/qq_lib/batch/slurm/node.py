@@ -105,7 +105,8 @@ class SlurmNode(BatchNodeInterface):
         return None
 
     def get_properties(self) -> list[str]:
-        if not (raw := self._info.get("AvailableFeatures")):
+        # nodes without features are reported as '(null)'
+        if not (raw := self._info.get("AvailableFeatures")) or raw == "(null)":
             return []
 
         return raw.split(",")
