@@ -126,10 +126,6 @@ def test_environment_variables_are_exported_to_the_job(sim, job_dir):
     assert env["HOME"] == sim.env["HOME"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-003: exported values are split at commas and interpreted by the shell",
-)
 @pytest.mark.parametrize("name", ["a,b", 'a"b', "a$b", "a`b`"])
 def test_environment_variables_with_special_characters_are_exported_whole(
     sim, job_dir, name

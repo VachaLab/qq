@@ -481,9 +481,11 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
         if account:
             command += f"--account {account} "
 
-        # translate environment variables
+        # sbatch splits the values given in --export at commas, so the variables
+        # are instead set for sbatch itself and exported with the rest of its environment
         if env_vars:
-            command += f"--export ALL,{cls._translate_env_vars(env_vars)} "
+            command = f"env {cls._translate_env_vars(env_vars)} {command}"
+        command += "--export ALL "
 
         # handle number of nodes
         command += f"--nodes {res.nnodes} "
@@ -523,21 +525,23 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
     @classmethod
     def _translate_env_vars(cls, env_vars: dict[str, str]) -> str:
         """
-        Convert a dictionary of environment variables into a formatted string.
+        Convert a dictionary of environment variables into assignments for `env`.
+
+        The variables are set in the environment of sbatch itself and passed to
+        the job by `--export ALL`. They are not listed in `--export`, because
+        sbatch splits that list at every comma, including commas inside values.
 
         Args:
             env_vars: A mapping of environment variable names
                 to their corresponding values.
 
         Returns:
-            A comma-separated string of environment variable assignments,
-                suitable for inclusion in the sbatch command.
+            A space-separated string of shell-quoted `KEY=value` assignments,
+                suitable for placing after `env` in front of the sbatch command.
         """
-        converted = []
-        for key, value in env_vars.items():
-            converted.append(f'{key}="{value}"')
-
-        return ",".join(converted)
+        return " ".join(
+            f"{key}={shlex.quote(value)}" for key, value in env_vars.items()
+        )
 
     @classmethod
     def _translate_per_chunk_resources(cls, res: Resources) -> list[str]:
