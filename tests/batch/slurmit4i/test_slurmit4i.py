@@ -246,12 +246,10 @@ def test_slurmit4i_write_remote_file_writes_successfully(tmp_path):
     assert file.read_text() == "data content"
 
 
-def test_slurmit4i_write_remote_file_raises_on_readonly_dir(tmp_path):
-    readonly_dir = tmp_path / "readonly"
-    readonly_dir.mkdir()
-    (readonly_dir / "file.txt").touch()
-    file = readonly_dir / "file.txt"
-    file.chmod(0o400)  # make read-only
+def test_slurmit4i_write_remote_file_raises_on_unwritable_path(tmp_path):
+    # a directory cannot be written to as a file, not even by root
+    file = tmp_path / "file.txt"
+    file.mkdir()
     with pytest.raises(QQError, match=f"Could not write file '{file}'"):
         SlurmIT4I.write_remote_file("host", file, "cannot write")
 
@@ -263,9 +261,9 @@ def test_slurmit4i_make_remote_dir_creates_successfully(tmp_path):
 
 
 def test_slurmit4i_make_remote_dir_raises_on_invalid_path(tmp_path):
+    # a directory cannot be created inside a regular file, not even by root
     bad_parent = tmp_path / "bad"
-    bad_parent.mkdir()
-    bad_parent.chmod(0o400)
+    bad_parent.touch()
     bad_dir = bad_parent / "nested"
 
     with pytest.raises(QQError, match=f"Could not create a directory '{bad_dir}'"):

@@ -1507,7 +1507,8 @@ def _wait_for_process_exit(pid: int, timeout: float = 5.0) -> bool:
     while time.monotonic() < deadline:
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
-        except FileNotFoundError:
+        except FileNotFoundError, ProcessLookupError:
+            # a process that is just being reaped raises ProcessLookupError instead
             return True
         if stat.rsplit(")", 1)[1].split()[0] == "Z":
             return True

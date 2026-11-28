@@ -49,6 +49,7 @@ dev = [
     "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.5",
     "snakeviz>=2.2.2",
     "ty>=0.0.104",
