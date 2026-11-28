@@ -5,6 +5,7 @@ import atexit
 import contextlib
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -113,6 +114,9 @@ def qq_log(caplog: pytest.LogCaptureFixture):
         logger.removeHandler(caplog.handler)
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
 @dataclass(frozen=True)
 class QQResult:
     """The outcome of a qq command run by the `qq` fixture."""
@@ -122,6 +126,21 @@ class QQResult:
     stderr: str
     # log messages of qq as 'LEVEL message'
     log: list[str]
+
+    @property
+    def text(self) -> str:
+        """The standard output without terminal control sequences (colors)."""
+        return _ANSI.sub("", self.stdout)
+
+    def rows(self) -> list[list[str]]:
+        """The words of each non-empty line of `text`, without the borders of panels."""
+        rows = []
+        for line in self.text.splitlines():
+            if line.lstrip().startswith(("╭", "╰")):
+                continue
+            if words := line.replace("│", " ").split():
+                rows.append(words)
+        return rows
 
     def logged(self, text: str, level: str | None = None) -> bool:
         """Whether a log message (of the given level) contains `text`."""
