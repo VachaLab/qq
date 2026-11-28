@@ -229,10 +229,6 @@ def test_info_file_is_found_in_the_input_directory(sim, sbatch, job_dir):
     assert SlurmJob(job_id).get_info_file() == info
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-005: scontrol values containing spaces are cut at the first space",
-)
 def test_input_directory_and_name_with_spaces(sim, sbatch, job_dir):
     directory = job_dir / "my dir"
     directory.mkdir()

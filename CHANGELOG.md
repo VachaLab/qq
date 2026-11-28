@@ -8,6 +8,7 @@
 - Jobs not requesting CPUs are now properly rejected at submission.
 - Requesting zero nodes on PBS prints a clearer error.
 - Fixed `qq kill --force` potentially not killing the job on Slurm.
+- Allow submission of jobs from directories containing spaces on Slurm.
 
 ### Internal changes
 

@@ -1,6 +1,7 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import re
 from dataclasses import fields
 
 from qq_lib.core.common import (
@@ -30,7 +31,14 @@ def parse_slurm_dump_to_dictionary(
     """
     result: dict[str, str] = {}
 
-    for pair in text.split(separator):
+    if separator is None:
+        # values may contain spaces (paths, job names, reasons), so the text is only
+        # split at whitespace followed by the next 'Key='
+        pairs = re.split(r"\s+(?=[A-Za-z][\w:/]*=)", text.strip())
+    else:
+        pairs = text.split(separator)
+
+    for pair in pairs:
         if "=" not in pair:
             continue
 
