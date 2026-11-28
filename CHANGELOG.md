@@ -18,6 +18,7 @@
 - When the Slurm configuration cannot be read, qq's default resources are used properly.
 - Fixed the warning about an odd number of allocated CPU threads on LUMI, which showed the number of CPU cores instead.
 - A qq directive with a non-numeric value for a numeric option (e.g. `# qq ncpus eight`) is now rejected at submission with a clear error.
+- The QOS of a user on Slurm is now cached after the first lookup, so checking the availability of partitions no longer calls `sacctmgr` every time.
 
 ### Internal changes
 

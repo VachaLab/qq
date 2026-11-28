@@ -69,6 +69,16 @@ class UserGroups:
 
     @staticmethod
     def get_qos_or_init(user: str) -> str:
+        """
+        Retrieve the cached QOS of a user, initializing it if needed.
+
+        Args:
+            user: The username whose QOS should be retrieved.
+
+        Returns:
+            The first QOS the user has access to, or "normal"
+            if the QOS could not be determined.
+        """
         if qos := UserGroups._qos.get(user):
             return qos
 
@@ -81,17 +91,15 @@ class UserGroups:
             errors="replace",
         )
 
-        if result.returncode != 0 or result.stdout.strip() == "":
-            # set the default QOS
-            UserGroups._qos[user] = "normal"
-            return "normal"
-
         # if multiple QOS are available, use the first one
-        qos_list = [q.strip() for q in result.stdout.strip().split(",") if q.strip()]
-        if qos_list:
-            return qos_list[0]
+        qos_list = []
+        if result.returncode == 0:
+            qos_list = [q.strip() for q in result.stdout.split(",") if q.strip()]
 
-        return "normal"
+        qos = qos_list[0] if qos_list else "normal"
+        UserGroups._qos[user] = qos
+        logger.debug(f"Initialized QOS for user '{user}': {qos}.")
+        return qos
 
     @staticmethod
     def get_accounts_or_init(user: str) -> list[str]:

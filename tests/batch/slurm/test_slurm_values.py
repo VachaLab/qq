@@ -151,3 +151,17 @@ def test_availability_is_the_same_when_checked_again(sim, sacctmgr_fails):
 
     # without sacctmgr, the accounts are unknown and the QOS is 'normal'
     assert first == second is True
+
+
+@pytest.mark.parametrize("sacctmgr_fails", [False, True])
+def test_qos_of_a_user_is_looked_up_only_once(sim, sacctmgr_fails):
+    if sacctmgr_fails:
+        sim.fail("sacctmgr", match="format=qos")
+    queue = SlurmQueue.from_dict("qcpu", {"State": "UP", "AllowQos": "normal"})
+    user = sim.env["USER"]
+
+    for _ in range(3):
+        assert queue.is_available_to_user(user)
+
+    qos_lookups = [argv for argv in sim.calls("sacctmgr") if "format=qos" in argv]
+    assert len(qos_lookups) == 1
