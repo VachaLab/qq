@@ -107,10 +107,6 @@ def test_lumi_node_without_cpus():
     assert node.get_n_free_cpus() is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-014: the warning shows the number of CPU cores instead of the allocated threads",
-)
 def test_lumi_node_with_an_odd_number_of_allocated_threads(qq_log):
     qq_log.set_level(logging.WARNING)
     node = SlurmLumiNode.from_dict("nid001", {"CPUTot": "256", "CPUAlloc": "7"})
