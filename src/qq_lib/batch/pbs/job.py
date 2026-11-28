@@ -376,8 +376,10 @@ class PBSJob(BatchJobInterface):
         if not (variable_list := self._info.get("Variable_List")):
             return None
 
+        # PBS escapes commas inside values with a backslash
+        items = re.split(r"(?<!\\),", variable_list)
         return dict(
-            item.split("=", 1) for item in variable_list.split(",") if "=" in item
+            item.replace("\\,", ",").split("=", 1) for item in items if "=" in item
         )
 
     def _get_int_property(self, property: str, property_name: str) -> int | None:

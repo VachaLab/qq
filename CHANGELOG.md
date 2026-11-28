@@ -1,3 +1,15 @@
+## Version 0.15.0
+
+### Bug fixes
+
+- Jobs can now be submitted from directories containing a comma in their path.
+
+### Internal changes
+
+- New test suite including a simulated batch server.
+
+---
+
 ## Version 0.14.0
 
 - **BREAKING CHANGE:** `qq killall` has been removed. Use `qq kill --all` instead.

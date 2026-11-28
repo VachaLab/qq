@@ -776,3 +776,15 @@ def test_pbs_job_update_success_is_not_unreachable():
 
     assert job.get_state() == BatchState.RUNNING
     assert job.is_unreachable() is False
+
+
+def test_pbs_job_reads_job_variables_containing_escaped_commas():
+    job = PBSJob.from_dict(
+        "1.server",
+        {
+            "Variable_List": r"QQ_INPUT_DIR=/data/a\,b/job,QQ_INFO=/data/a\,b/job/job.qqinfo"
+        },
+    )
+
+    assert job.get_input_dir() == Path("/data/a,b/job")
+    assert job.get_info_file() == Path("/data/a,b/job/job.qqinfo")
