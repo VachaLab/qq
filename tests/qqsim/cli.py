@@ -108,6 +108,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--times", type=int, default=1)
     p.add_argument("--exit-code", type=int, default=1)
     p.add_argument("--stderr", default="")
+    p.add_argument("--match", help="only fail invocations whose arguments contain this")
     p = sub.add_parser("hang", help="delay the next invocations of a command")
     p.add_argument("cmd", metavar="COMMAND")
     p.add_argument("seconds", type=float)
@@ -222,6 +223,7 @@ def _control(args: argparse.Namespace) -> int:
                     "times": args.times,
                     "exit_code": args.exit_code,
                     "stderr": args.stderr,
+                    "match": args.match,
                 },
             )
         case "hang":

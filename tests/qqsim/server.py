@@ -53,7 +53,7 @@ def dispatch(
     with core.lock:
         core.commands.append(record)
 
-    if (failure := core.take_failure(req.name)) is not None:
+    if (failure := core.take_failure(req.name, req.argv)) is not None:
         if failure.delay:
             core.interruptible_sleep(failure.delay)
             if core.stopping:

@@ -404,10 +404,19 @@ class Simulator:
         self.core.open_barrier(name)
 
     def fail(
-        self, command: str, times: int = 1, exit_code: int = 1, stderr: str = ""
+        self,
+        command: str,
+        times: int = 1,
+        exit_code: int = 1,
+        stderr: str = "",
+        match: str | None = None,
     ) -> None:
-        """Make the next `times` invocations of a simulated command fail."""
-        self.core.add_failure(command, times, exit_code, stderr, 0.0)
+        """
+        Make the next `times` invocations of a simulated command fail.
+
+        With `match`, only invocations whose arguments contain that text fail.
+        """
+        self.core.add_failure(command, times, exit_code, stderr, 0.0, match)
 
     def clear_failures(self, command: str | None = None) -> None:
         """Forget the planned failures and delays of a command (or of all commands)."""
@@ -447,10 +456,14 @@ class Simulator:
         job_id: str,
         step: str,
         state: str,
-        start: datetime,
+        start: datetime | None,
         end: datetime | None = None,
     ) -> None:
-        """Record a job step (Slurm), as `srun` inside the job would create it."""
+        """
+        Record a job step (Slurm), as `srun` inside the job would create it.
+
+        A step that has not started yet (e.g. `srun` waiting for resources) has no start.
+        """
         self.core.add_step(
             job_id, {"id": step, "state": state, "start": start, "end": end}
         )
@@ -497,6 +510,7 @@ class Simulator:
                     args.get("times", 1),
                     args.get("exit_code", 1),
                     args.get("stderr", ""),
+                    args.get("match"),
                 )
             case "hang":
                 self.hang(args["command"], args["seconds"], args.get("times", 1))

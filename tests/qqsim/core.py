@@ -220,6 +220,8 @@ class _Failure:
     exit_code: int | None
     stderr: str
     delay: float
+    # only invocations whose arguments contain this text fail (None: all invocations)
+    match: str | None = None
 
 
 class Flavor(Protocol):
@@ -395,11 +397,17 @@ class Core:
         return job
 
     def add_failure(
-        self, command: str, times: int, exit_code: int | None, stderr: str, delay: float
+        self,
+        command: str,
+        times: int,
+        exit_code: int | None,
+        stderr: str,
+        delay: float,
+        match: str | None = None,
     ) -> None:
         with self.lock:
             self.failures.setdefault(command, []).append(
-                _Failure(times, exit_code, stderr, delay)
+                _Failure(times, exit_code, stderr, delay, match)
             )
 
     def clear_failures(self, command: str | None = None) -> None:
@@ -409,16 +417,18 @@ class Core:
             else:
                 self.failures.pop(command, None)
 
-    def take_failure(self, command: str) -> _Failure | None:
+    def take_failure(self, command: str, argv: list[str]) -> _Failure | None:
+        """The first planned failure of the command that applies to these arguments."""
+        arguments = " ".join(argv)
         with self.lock:
             planned = self.failures.get(command, [])
-            if not planned:
-                return None
-            failure = planned[0]
-            failure.remaining -= 1
-            if failure.remaining <= 0:
-                planned.pop(0)
-            return failure
+            for failure in planned:
+                if failure.match is None or failure.match in arguments:
+                    failure.remaining -= 1
+                    if failure.remaining <= 0:
+                        planned.remove(failure)
+                    return failure
+            return None
 
     def interruptible_sleep(self, seconds: float) -> None:
         self._stopping.wait(seconds)

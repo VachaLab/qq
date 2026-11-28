@@ -164,6 +164,18 @@ def test_planned_failures_happen_the_given_number_of_times(sim, job_dir):
     assert [j.id for j in sim.jobs()] == ["1.pbs1.qqsim"]
 
 
+def test_planned_failure_of_matching_invocations_only(sim, job_dir):
+    for _ in range(2):
+        sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir)
+    sim.fail("qstat", match="2.pbs1")
+
+    first = sim.run(["qstat", "-fxw", "1.pbs1.qqsim"], cwd=job_dir)
+    second = sim.run(["qstat", "-fxw", "2.pbs1.qqsim"], cwd=job_dir)
+    again = sim.run(["qstat", "-fxw", "2.pbs1.qqsim"], cwd=job_dir)
+
+    assert (first.returncode, second.returncode, again.returncode) == (0, 1, 0)
+
+
 def test_hanging_command_is_delayed_and_then_runs(sim, job_dir):
     sim.hang("qsub", 5)
 
