@@ -216,10 +216,6 @@ def test_invalid_directives_are_refused(sim, qq, job_dir, directive, message):
     assert files(job_dir) == {"job.sh"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-008: numeric values of directives lose their leading zeros",
-)
 def test_numeric_file_names_in_directives_are_kept(sim, qq, job_dir):
     write_script(job_dir, "", "exclude 007")
     sim.pause("start")

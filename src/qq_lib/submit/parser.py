@@ -6,6 +6,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import click
 from click_option_group import GroupedOption
 
 from qq_lib.batch.interface import BatchInterface
@@ -47,6 +48,18 @@ class Parser:
         }
         logger.debug(
             f"Known options for Parser: {self._known_options} ({len(self._known_options)} options)."
+        )
+        # only values of integer options are converted to numbers;
+        # other values (e.g., a file named '007') are kept as written
+        self._integer_options = {
+            p.name
+            for p in params
+            if isinstance(p, GroupedOption)
+            and p.name is not None
+            and isinstance(p.type, click.types.IntParamType)
+        }
+        logger.debug(
+            f"Integer options for Parser: {self._integer_options} ({len(self._integer_options)} options)."
         )
 
         self._options: dict[str, object] = {}
@@ -110,7 +123,12 @@ class Parser:
                             f"Option '{key}' is specified multiple times in '{self._script!s}'. Using the last value '{value}'."
                         )
                     try:
-                        self._options[snake_case_key] = int(value)
+                        # only attempt integer conversion for options that are actually integer options
+                        self._options[snake_case_key] = (
+                            int(value)
+                            if snake_case_key in self._integer_options
+                            else value
+                        )
                     except ValueError:
                         self._options[snake_case_key] = value
                 else:
