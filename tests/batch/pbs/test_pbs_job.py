@@ -1,790 +1,452 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-
+import socket
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
-from qq_lib.batch.pbs.common import parse_pbs_dump_to_dictionary
-from qq_lib.batch.pbs.job import CFG, PBSJob
+from qq_lib.batch.pbs import PBS, PBSJob
+from qq_lib.core.error import QQError
 from qq_lib.properties.size import Size
 from qq_lib.properties.states import BatchState
 
 
 @pytest.fixture
-def sample_dump_file():
-    return """
-Job Id: 123456.fake-cluster.example.com
-    Job_Name = example_job
-    Job_Owner = user@EXAMPLE
-    resources_used.cpupercent = 100
-    resources_used.cput = 01:23:45
-    resources_used.diag_messages = '{}'
-    resources_used.mem = 102400kb
-    resources_used.ncpus = 8
-    resources_used.vmem = 102400kb
-    resources_used.walltime = 02:00:00
-    job_state = R
-    queue = gpu
-    server = fake-cluster.example.com
-    ctime = Sun Sep 21 00:00:00 2025
-    depend = afterany:123455.fake-cluster.example.com@fake-cluster.example.com
-    Error_Path = /fake/path/job_123456.log
-    exec_host = node1/8*8
-    exec_host2 = node1.example.com:15002/8*8
-    exec_vnode = (node1:ncpus=8:ngpus=1:mem=8192mb:scratch_local=8192mb)
-    group_list = examplegroup
-    Hold_Types = n
-    Join_Path = oe
-    Mail_Points = n
-    mtime = Sun Sep 21 02:00:00 2025
-    Output_Path = /fake/path/job_123456.log
-    qtime = Sun Sep 21 00:00:00 2025
-    Rerunable = False
-    Resource_List.mem = 8gb
-    Resource_List.mpiprocs = 8
-    Resource_List.ncpus = 8
-    Resource_List.ngpus = 1
-    Resource_List.nodect = 1
-    Resource_List.place = free
-    Resource_List.scratch_local = 8gb
-    Resource_List.select = 1:ncpus=8:ngpus=1:mpiprocs=8:mem=8gb:scratch_local=8gb:cl_two=true:ompthreads=1:node_owner=everybody
-    Resource_List.walltime = 24:00:00
-    stime = Sun Sep 21 00:00:00 2025
-    session_id = 123456
-    jobdir = /fake/home/user
-    substate = 42
-    Variable_List = QQ_DEBUG=true,QQ_ENV_SET=true,AMS_SITE_SUPPORT=linuxsupport@example.com,PBS_O_LOGNAME=user,PBS_O_QUEUE=gpu,PBS_O_HOST=host.example.com,SCRATCHDIR=/scratch/user/job_123456,SCRATCH=/scratch/user/job_123456,SINGULARITY_TMPDIR=/scratch/user/job_123456,SINGULARITY_CACHEDIR=/scratch/user/job_123456
-    etime = Sun Sep 21 00:00:00 2025
-    umask = 77
-    run_count = 1
-    eligible_time = 00:00:00
-    project = _pbs_project_default
-    Submit_Host = host.example.com
-    credential_id = user@EXAMPLE
-    credential_validity = Mon Sep 22 06:38:19 2025
-"""
+def job_dir(tmp_path):
+    directory = tmp_path / "job"
+    directory.mkdir()
+    for name, body in (
+        ("ok.sh", "exit 0"),
+        ("fail.sh", "exit 3"),
+        ("wait.sh", "qqsim-barrier wait"),
+    ):
+        script = directory / name
+        script.write_text(f"#!/bin/bash\n{body}\n")
+        script.chmod(0o755)
+    return directory
 
 
-def test_get_state(sample_dump_file):
-    pbs_job_info = object.__new__(PBSJob)
-    pbs_job_info._info = parse_pbs_dump_to_dictionary(sample_dump_file)
+@pytest.fixture
+def qsub(sim, job_dir):
+    """Submit a job to the simulator and return its id."""
 
-    assert pbs_job_info.get_state() == BatchState.RUNNING
+    def submit(*argv: str, user: str | None = None) -> str:
+        env = {"USER": user} if user else None
+        response = sim.command("qsub", ["-q", "cpu", *argv], job_dir, env=env)
+        assert response.code == 0, response.stderr
+        return response.stdout.strip()
 
-    pbs_job_info._info["job_state"] = "Q"
-    assert pbs_job_info.get_state() == BatchState.QUEUED
-
-    pbs_job_info._info["job_state"] = "F"
-    # no exit code
-    assert pbs_job_info.get_state() == BatchState.FAILED
-
-    pbs_job_info._info["job_state"] = "F"
-    pbs_job_info._info["Exit_status"] = " 0 "
-    assert pbs_job_info.get_state() == BatchState.FINISHED
-
-    pbs_job_info._info["job_state"] = "F"
-    pbs_job_info._info["Exit_status"] = " 3"
-    assert pbs_job_info.get_state() == BatchState.FAILED
-
-    pbs_job_info._info["job_state"] = "z"
-    assert pbs_job_info.get_state() == BatchState.UNKNOWN
+    return submit
 
 
-def _make_jobinfo_with_info(info: dict[str, str]) -> PBSJob:
-    job = PBSJob.__new__(PBSJob)
-    job._job_id = "1234"
-    job._info = info
-    return job
-
-
-def test_get_comment_present():
-    job = _make_jobinfo_with_info({"comment": "This is a test"})
-    assert job.get_comment() == "This is a test"
-
-
-def test_get_comment_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_comment() is None
-
-
-def test_get_estimated_success():
-    raw_time = "Fri Oct  4 15:30:00 2124"
-    vnode = "(node01:some_extra:additional_info)"
-    job = _make_jobinfo_with_info(
-        {"estimated.start_time": raw_time, "estimated.exec_vnode": vnode}
+def test_queued_job(sim, qsub):
+    sim.pause("start")
+    job_id = qsub(
+        "-N", "queued", "-l", "ncpus=4,mem=2gb", "-l", "walltime=02:00:00", "ok.sh"
     )
 
-    result = job.get_estimated()
-    assert isinstance(result, tuple)
+    job = PBSJob(job_id)
 
-    parsed_time, parsed_vnode = result
-
-    expected_time = datetime(2124, 10, 4, 15, 30, 0)
-    assert parsed_time == expected_time
-    assert parsed_vnode == "node01"
-
-
-def test_get_estimated_in_past_success():
-    raw_time = "Fri Oct  4 15:30:00 2024"  # in the past
-    vnode = "(node01:some_extra:additional_info)"
-    job = _make_jobinfo_with_info(
-        {"estimated.start_time": raw_time, "estimated.exec_vnode": vnode}
-    )
-
-    result = job.get_estimated()
-    assert isinstance(result, tuple)
-
-    parsed_time, parsed_vnode = result
-
-    # current time should be used (within 5 seconds)
-    assert abs((parsed_time - datetime.now()).total_seconds()) <= 5
-    assert parsed_vnode == "node01"
-
-
-def test_get_estimated_success_simple_node_name():
-    raw_time = "Fri Oct  4 15:30:00 2124"
-    vnode = "node01"
-    job = _make_jobinfo_with_info(
-        {"estimated.start_time": raw_time, "estimated.exec_vnode": vnode}
-    )
-
-    result = job.get_estimated()
-    assert isinstance(result, tuple)
-
-    parsed_time, parsed_vnode = result
-
-    expected_time = datetime(2124, 10, 4, 15, 30, 0)
-    assert parsed_time == expected_time
-    assert parsed_vnode == "node01"
-
-
-def test_get_estimated_missing_time():
-    job = _make_jobinfo_with_info(
-        {"estimated.exec_vnode": "(node01:some_extra:additional_info)"}
-    )
-    assert job.get_estimated() is None
-
-
-def test_get_estimated_missing_vnode():
-    raw_time = "Fri Oct  4 15:30:00 2024"
-    job = _make_jobinfo_with_info({"estimated.start_time": raw_time})
-    assert job.get_estimated() is None
-
-
-def test_get_estimated_parses_vnode_correctly():
-    raw_time = "Fri Oct  4 15:30:00 2124"
-    vnode = "(node02:ncpus=4)"
-    job = _make_jobinfo_with_info(
-        {"estimated.start_time": raw_time, "estimated.exec_vnode": vnode}
-    )
-    estimated = job.get_estimated()
-    assert estimated is not None
-    _, parsed_vnode = estimated
-    assert parsed_vnode == "node02"
-
-
-def test_get_estimated_multiple_nodes():
-    raw_time = "Fri Oct  4 15:30:00 2124"
-    vnode = "(node01:some_extra:additional_info)+(node03:something_else:fake_property) +node05  +  node07+(node09)"
-    job = _make_jobinfo_with_info(
-        {"estimated.start_time": raw_time, "estimated.exec_vnode": vnode}
-    )
-
-    result = job.get_estimated()
-    assert isinstance(result, tuple)
-
-    parsed_time, parsed_vnode = result
-
-    expected_time = datetime(2124, 10, 4, 15, 30, 0)
-    assert parsed_time == expected_time
-    assert parsed_vnode == "node01 + node03 + node05 + node07 + node09"
-
-
-def test_get_main_node():
-    job = _make_jobinfo_with_info({"exec_host2": "node04.fake.server.org:15002/3*8"})
-
-    assert job.get_main_node() == "node04.fake.server.org"
-
-
-def test_get_main_node_multiple_nodes():
-    job = _make_jobinfo_with_info(
-        {
-            "exec_host2": "node04.fake.server.org:15002/3*8+node05.fake.server.org:15002/3*8 + node07.fake.server.org:15002/3*8"
-        }
-    )
-
-    assert job.get_main_node() == "node04.fake.server.org"
-
-
-def test_get_main_node_none():
-    job = _make_jobinfo_with_info({})
-
+    assert job.get_id() == job_id
+    assert job.get_state() == BatchState.QUEUED
+    assert job.get_name() == "queued"
+    assert job.get_user() == sim.env["USER"]
+    assert job.get_queue() == "cpu"
+    assert job.get_n_cpus() == 4
+    assert job.get_n_gpus() is None
+    assert job.get_n_nodes() == 1
+    assert job.get_mem() == Size.from_string("2gb")
+    assert job.get_walltime() == timedelta(hours=2)
+    assert job.get_input_machine() == socket.getfqdn()
+    assert (submitted := job.get_submission_time()) is not None
+    assert abs(submitted - datetime.now()) < timedelta(seconds=5)
+    assert job.get_modification_time() is not None
+    assert job.get_start_time() is None
+    assert job.get_completion_time() is None
     assert job.get_main_node() is None
-
-
-def test_get_nodes():
-    job = _make_jobinfo_with_info(
-        {
-            "exec_host2": "node04.fake.server.org:15002/3*8+node05.fake.server.org:15002/3*8 + node07.fake.server.org:15002/3*8"
-        }
-    )
-
-    assert job.get_nodes() == [
-        "node04.fake.server.org",
-        "node05.fake.server.org",
-        "node07.fake.server.org",
-    ]
-
-
-def test_get_short_nodes_single():
-    job = _make_jobinfo_with_info({"exec_host": "node04/3*8"})
-
-    assert job.get_short_nodes() == [
-        "node04",
-    ]
-
-
-def test_get_short_nodes():
-    job = _make_jobinfo_with_info({"exec_host": "node04/3*8+node05/3*8 + node07/3*8"})
-
-    assert job.get_short_nodes() == [
-        "node04",
-        "node05",
-        "node07",
-    ]
-
-
-def test_clean_node_name():
-    assert PBSJob._clean_node_name("node02") == "node02"
-    assert PBSJob._clean_node_name("(node02:ncpus=4)") == "node02"
-    assert (
-        PBSJob._clean_node_name(
-            "(node05:ncpus=8:ngpus=1:mem=8388608kb:scratch_local=8388608kb)"
-        )
-        == "node05"
-    )
-    assert (
-        PBSJob._clean_node_name(
-            "node08:ncpus=8:ngpus=1:mem=8388608kb:scratch_local=8388608kb"
-        )
-        == "node08"
-    )
-
-
-def test_pbs_job_info_get_name_present():
-    job = _make_jobinfo_with_info({"Job_Name": "training_job"})
-    assert job.get_name() == "training_job"
-
-
-def test_pbs_job_info_get_name_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_name()
-    assert result is None
-
-
-def test_pbs_job_info_get_ncpus_present():
-    job = _make_jobinfo_with_info({"Resource_List.ncpus": "16"})
-    assert job.get_n_cpus() == 16
-
-
-def test_pbs_job_info_get_ncpus_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_n_cpus()
-    assert result is None
-
-
-def test_pbs_job_info_get_ngpus_present():
-    job = _make_jobinfo_with_info({"Resource_List.ngpus": "2"})
-    assert job.get_n_gpus() == 2
-
-
-def test_pbs_job_info_get_ngpus_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_n_gpus()
-    assert result is None
-
-
-def test_pbs_job_info_get_nnodes_present():
-    job = _make_jobinfo_with_info({"Resource_List.nodect": "3"})
-    assert job.get_n_nodes() == 3
-
-
-def test_pbs_job_info_get_nnodes_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_n_nodes()
-    assert result is None
-
-
-def test_pbs_job_info_get_mem_present():
-    job = _make_jobinfo_with_info({"Resource_List.mem": "8gb"})
-    mem = job.get_mem()
-    assert isinstance(mem, Size)
-    assert mem.value == 8 * 1024 * 1024
-
-
-def test_pbs_job_info_get_mem_missing():
-    job = _make_jobinfo_with_info({})
-    mem = job.get_mem()
-    assert mem is None
-
-
-def test_pbs_job_info_get_mem_invalid_value():
-    job = _make_jobinfo_with_info({"Resource_List.mem": "invalid123"})
-    mem = job.get_mem()
-    assert mem is None
-
-
-def test_pbs_job_info_get_start_time_present():
-    raw_time = "Sun Sep 21 03:15:27 2025"
-    job = _make_jobinfo_with_info({"stime": raw_time})
-    result = job.get_start_time()
-    assert isinstance(result, datetime)
-    assert result.year == 2025
-    assert result.month == 9
-    assert result.day == 21
-    assert result.hour == 3
-    assert result.minute == 15
-    assert result.second == 27
-
-
-def test_pbs_job_info_get_start_time_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_start_time()
-    assert result is None
-
-
-def test_pbs_job_info_get_submission_time_present():
-    raw_time = "Sun Sep 21 03:15:27 2025"
-    job = _make_jobinfo_with_info({"ctime": raw_time})
-    result = job.get_submission_time()
-    assert isinstance(result, datetime)
-    assert result.year == 2025
-    assert result.month == 9
-    assert result.day == 21
-    assert result.hour == 3
-    assert result.minute == 15
-    assert result.second == 27
-
-
-def test_pbs_job_info_get_submission_time_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_submission_time()
-    assert result is None
-
-
-def test_pbs_job_info_get_completion_time_present():
-    raw_time = "Sun Sep 21 03:15:27 2025"
-    job = _make_jobinfo_with_info({"obittime": raw_time})
-    result = job.get_completion_time()
-    assert isinstance(result, datetime)
-    assert result.year == 2025
-    assert result.month == 9
-    assert result.day == 21
-    assert result.hour == 3
-    assert result.minute == 15
-    assert result.second == 27
-
-
-def test_pbs_job_info_get_completion_time_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_completion_time()
-    assert result is None
-
-
-def test_pbs_job_info_get_modification_time_present():
-    raw_time = "Sun Sep 21 03:15:27 2025"
-    job = _make_jobinfo_with_info({"mtime": raw_time})
-    result = job.get_modification_time()
-    assert isinstance(result, datetime)
-    assert result.year == 2025
-    assert result.month == 9
-    assert result.day == 21
-    assert result.hour == 3
-    assert result.minute == 15
-    assert result.second == 27
-
-
-def test_pbs_job_info_get_modification_time_missing_submission_time_present():
-    raw_time = "Sun Sep 21 03:15:27 2025"
-    job = _make_jobinfo_with_info({"ctime": raw_time})
-    result = job.get_modification_time()
-    assert isinstance(result, datetime)
-    assert result.year == 2025
-    assert result.month == 9
-    assert result.day == 21
-    assert result.hour == 3
-    assert result.minute == 15
-    assert result.second == 27
-
-
-def test_pbs_job_info_get_modification_time_missing():
-    job = _make_jobinfo_with_info({})
-    result = job.get_modification_time()
-    assert result is None
-
-
-def test_pbs_job_info_get_user_present():
-    job = _make_jobinfo_with_info({"Job_Owner": "user@CLUSTER"})
-    assert job.get_user() == "user"
-
-
-def test_pbs_job_info_get_user_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_user() is None
-
-
-def test_pbs_job_info_get_walltime_valid():
-    job = _make_jobinfo_with_info({"Resource_List.walltime": "12:35:13"})
-    result = job.get_walltime()
-    assert result == timedelta(hours=12, minutes=35, seconds=13)
-
-
-def test_pbs_job_info_get_walltime_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_walltime() is None
-
-
-def test_pbs_job_info_get_walltime_invalid():
-    job = _make_jobinfo_with_info({"Resource_List.walltime": "not-a-time"})
-    assert job.get_walltime() is None
-
-
-def test_pbs_job_info_get_queue_present():
-    job = _make_jobinfo_with_info({"queue": "gpu"})
-    assert job.get_queue() == "gpu"
-
-
-def test_pbs_job_info_get_queue_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_queue() is None
-
-
-def test_pbs_job_info_get_util_cpu_valid():
-    job = _make_jobinfo_with_info(
-        {"resources_used.cpupercent": "200", "Resource_List.ncpus": "4"}
-    )
-    assert job.get_util_cpu() == 50
-
-
-def test_pbs_job_info_get_util_cpu_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_util_cpu() is None
-
-
-def test_pbs_job_info_get_util_cpu_invalid():
-    job = _make_jobinfo_with_info(
-        {"resources_used.cpupercent": "abc", "Resource_List.ncpus": "4"}
-    )
-    assert job.get_util_cpu() is None
-
-
-def test_pbs_job_info_get_util_mem_valid():
-    job = _make_jobinfo_with_info(
-        {"resources_used.mem": "1048576kb", "Resource_List.mem": "8gb"}
-    )
-    assert job.get_util_mem() == 12
-
-
-def test_pbs_job_info_get_util_mem_zero():
-    job = _make_jobinfo_with_info(
-        {"resources_used.mem": "0b", "Resource_List.mem": "8gb"}
-    )
-    assert job.get_util_mem() == 0
-
-
-def test_pbs_job_info_get_util_only_mem_missing():
-    job = _make_jobinfo_with_info({"resources_used.mem": "1048576kb"})
-    assert job.get_util_mem() is None
-
-
-def test_pbs_job_info_get_util_mem_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_util_mem() is None
-
-
-def test_pbs_job_info_get_util_mem_invalid():
-    job = _make_jobinfo_with_info(
-        {"resources_used.mem": "invalid", "Resource_List.mem": "8gb"}
-    )
-    assert job.get_util_mem() is None
-
-
-def test_pbs_job_info_get_exit_code_valid():
-    job = _make_jobinfo_with_info({"Exit_status": "0"})
-    assert job.get_exit_code() == 0
-
-
-def test_pbs_job_info_get_exit_code_valid_nonzero():
-    job = _make_jobinfo_with_info({"Exit_status": " 2 "})
-    assert job.get_exit_code() == 2
-
-
-def test_pbs_job_info_get_exit_code_invalid():
-    job = _make_jobinfo_with_info({"Exit_status": "oops"})
+    assert job.get_nodes() is None
+    assert job.get_short_nodes() is None
+    assert job.get_exit_code() is None
+    assert job.get_estimated() is None
+    assert not job.is_empty()
+    assert not job.is_unreachable()
+
+
+def test_held_job(sim, qsub):
+    sim.pause("start")
+    first = qsub("ok.sh")
+    job_id = qsub("-W", f"depend=afterok:{first}", "ok.sh")
+
+    assert PBSJob(job_id).get_state() == BatchState.HELD
+
+
+def test_running_job(sim, qsub):
+    job_id = qsub("-l", "select=2:ncpus=2:mem=1gb", "-l", "place=vscatter", "wait.sh")
+    sim.wait_for_barrier("wait")
+    sim.set_usage(job_id, cpupercent=300, mem="512mb")
+
+    job = PBSJob(job_id)
+
+    assert job.get_state() == BatchState.RUNNING
+    assert job.get_n_cpus() == 4
+    assert job.get_n_nodes() == 2
+    assert job.get_main_node() == "node1.qqsim"
+    assert job.get_nodes() == ["node1.qqsim", "node2.qqsim"]
+    assert job.get_short_nodes() == ["node1", "node2"]
+    assert (started := job.get_start_time()) is not None
+    assert abs(started - datetime.now()) < timedelta(seconds=5)
+    assert job.get_completion_time() is None
+    # 300 % over 4 CPUs; 512 MB of 2 GB
+    assert job.get_util_cpu() == 75
+    assert job.get_util_mem() == 25
+    assert (comment := job.get_comment()) is not None
+    assert comment.startswith("Job run at")
+    sim.open_barrier("wait")
+
+
+@pytest.mark.parametrize(
+    ("script", "state", "exit_code"),
+    [("ok.sh", BatchState.FINISHED, 0), ("fail.sh", BatchState.FAILED, 3)],
+)
+def test_completed_job(sim, qsub, script, state, exit_code):
+    job_id = qsub(script)
+    sim.wait_for(job_id, "F")
+
+    job = PBSJob(job_id)
+
+    assert job.get_state() == state
+    assert job.get_exit_code() == exit_code
+    assert (started := job.get_start_time()) is not None
+    assert (completed := job.get_completion_time()) is not None
+    assert completed >= started
+    assert job.is_completed()
+
+
+def test_exiting_job(sim, qsub):
+    sim.pause("complete")
+    job_id = qsub("ok.sh")
+    sim.wait_for(job_id, "E")
+
+    job = PBSJob(job_id)
+
+    assert job.get_state() == BatchState.EXITING
+    assert not job.is_completed()
+    sim.resume("complete")
+
+
+def test_job_deleted_before_it_started_is_failed(sim, qsub):
+    sim.pause("start")
+    job_id = qsub("ok.sh")
+    sim.command("qdel", [job_id], Path.cwd())
+    sim.wait_for(job_id, "F")
+
+    job = PBSJob(job_id)
+
+    assert job.get_state() == BatchState.FAILED
     assert job.get_exit_code() is None
 
 
-def test_pbs_job_info_get_exit_code_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_exit_code() is None
+def test_killed_running_job_is_failed(sim, qsub):
+    job_id = qsub("wait.sh")
+    sim.wait_for_barrier("wait")
+    sim.command("qdel", [job_id], Path.cwd())
+    sim.wait_for(job_id, "F")
+
+    job = PBSJob(job_id)
+
+    assert job.get_state() == BatchState.FAILED
+    assert job.get_exit_code() == 256 + 15
 
 
-def test_from_dict_creates_instance():
-    info = {"Job_Name": "abc"}
-    job = PBSJob.from_dict("job123", info)
-    assert isinstance(job, PBSJob)
-    assert job._job_id == "job123"
-    assert job._info is info
+def test_update_reloads_the_job(sim, qsub):
+    sim.pause("start")
+    job_id = qsub("ok.sh")
+    job = PBSJob(job_id)
+    sim.resume("start")
+    sim.wait_for(job_id, "F")
+
+    job.update()
+
+    assert job.get_state() == BatchState.FINISHED
 
 
-def test_pbs_job_info_get_input_machine():
-    job = _make_jobinfo_with_info({"Submit_Host": "random.machine.org"})
-    assert job.get_input_machine() == "random.machine.org"
+def test_estimated_start_of_queued_job(sim, qsub):
+    sim.pause("start")
+    job_id = qsub("-l", "select=2:ncpus=1:mem=1gb", "ok.sh")
+    start = (datetime.now() + timedelta(hours=3)).replace(microsecond=0)
+    sim.set_estimate(job_id, start, ["node1", "node2"])
+
+    assert PBSJob(job_id).get_estimated() == (start, "node1 + node2")
 
 
-def test_pbs_job_info_get_input_machine_missing():
-    job = _make_jobinfo_with_info({})
-    assert job.get_input_machine() is None
+def test_estimated_start_in_the_past_is_now(sim, qsub):
+    sim.pause("start")
+    job_id = qsub("ok.sh")
+    sim.set_estimate(job_id, datetime.now() - timedelta(hours=3), ["node1"])
+
+    estimated = PBSJob(job_id).get_estimated()
+    assert estimated is not None
+    estimated_time, nodes = estimated
+
+    assert abs(estimated_time - datetime.now()) < timedelta(seconds=5)
+    assert nodes == "node1"
 
 
-def test_pbs_job_info_get_input_dir_pbs():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": "PBS_O_LOGNAME=user,PBS_O_WORKDIR=/path/to/input_dir,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
+@pytest.mark.parametrize("input_dir", ["/data/plain/job", "/data/a,b/job"])
+def test_input_dir_and_info_file_come_from_job_variables(qsub, input_dir):
+    job_id = qsub(
+        "-v", f"QQ_INPUT_DIR='{input_dir}',QQ_INFO='{input_dir}/job.qqinfo'", "ok.sh"
     )
-    assert job.get_input_dir() == Path("/path/to/input_dir")
+
+    job = PBSJob(job_id)
+
+    assert job.get_input_dir() == Path(input_dir)
+    assert job.get_info_file() == Path(f"{input_dir}/job.qqinfo")
 
 
-def test_pbs_job_info_get_input_dir_qq():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": f"PBS_O_LOGNAME=user,{CFG.env_vars.input_dir}=/path/to/input_dir,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
-    )
-    assert job.get_input_dir() == Path("/path/to/input_dir")
+def test_job_not_submitted_by_qq_has_input_dir_of_submission_and_no_info_file(
+    qsub, job_dir
+):
+    job = PBSJob(qsub("ok.sh"))
 
-
-def test_pbs_job_info_get_input_dir_infinity():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": "PBS_O_LOGNAME=user,INF_INPUT_DIR=/path/to/input_dir,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
-    )
-    assert job.get_input_dir() == Path("/path/to/input_dir")
-
-
-def test_pbs_job_info_get_input_dir_nonexistent():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": "PBS_O_LOGNAME=user,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
-    )
-    assert job.get_input_dir() is None
-
-
-def test_pbs_job_info_get_info_file():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": f"{CFG.env_vars.info_file}=/path/to/info_file.qqinfo,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
-    )
-    assert job.get_info_file() == Path("/path/to/info_file.qqinfo")
-
-
-def test_pbs_job_info_get_info_file_nonexistent():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": "PBS_O_LOGNAME=user,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-        }
-    )
+    assert job.get_input_dir() == job_dir
     assert job.get_info_file() is None
 
 
-def test_pbs_job_info_get_env_vars():
-    job = _make_jobinfo_with_info(
-        {
-            "Variable_List": "PBS_O_LOGNAME=user,PBS_O_QUEUE=gpu,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,,,SCRATCH=/scratch/user/job_123456"
-        }
-    )
-    assert job._get_env_vars() == {
-        "PBS_O_LOGNAME": "user",
-        "PBS_O_QUEUE": "gpu",
-        "PBS_O_HOST": "host.example.com",
-        "SCRATCH": "/scratch/user/job_123456",
-    }
-
-
-def test_pbs_job_info_get_env_vars_nonexistent():
-    job = _make_jobinfo_with_info({})
-    assert job._get_env_vars() is None
-
-
-def test_pbs_job_info_get_env_vars_empty():
-    job = _make_jobinfo_with_info({"Variable_List": " "})
-    assert job._get_env_vars() == {}
-
-
-def test_pbs_job_info_to_yaml(sample_dump_file):
-    info = parse_pbs_dump_to_dictionary(sample_dump_file)
-    job = _make_jobinfo_with_info(info)
-
-    assert (
-        job.to_yaml()
-        == """Job Id: '1234'
-Job_Name: example_job
-Job_Owner: user@EXAMPLE
-resources_used.cpupercent: '100'
-resources_used.cput: 01:23:45
-resources_used.diag_messages: '''{}'''
-resources_used.mem: 102400kb
-resources_used.ncpus: '8'
-resources_used.vmem: 102400kb
-resources_used.walltime: 02:00:00
-job_state: R
-queue: gpu
-server: fake-cluster.example.com
-ctime: Sun Sep 21 00:00:00 2025
-depend: afterany:123455.fake-cluster.example.com@fake-cluster.example.com
-Error_Path: /fake/path/job_123456.log
-exec_host: node1/8*8
-exec_host2: node1.example.com:15002/8*8
-exec_vnode: (node1:ncpus=8:ngpus=1:mem=8192mb:scratch_local=8192mb)
-group_list: examplegroup
-Hold_Types: n
-Join_Path: oe
-Mail_Points: n
-mtime: Sun Sep 21 02:00:00 2025
-Output_Path: /fake/path/job_123456.log
-qtime: Sun Sep 21 00:00:00 2025
-Rerunable: 'False'
-Resource_List.mem: 8gb
-Resource_List.mpiprocs: '8'
-Resource_List.ncpus: '8'
-Resource_List.ngpus: '1'
-Resource_List.nodect: '1'
-Resource_List.place: free
-Resource_List.scratch_local: 8gb
-Resource_List.select: 1:ncpus=8:ngpus=1:mpiprocs=8:mem=8gb:scratch_local=8gb:cl_two=true:ompthreads=1:node_owner=everybody
-Resource_List.walltime: '24:00:00'
-stime: Sun Sep 21 00:00:00 2025
-session_id: '123456'
-jobdir: /fake/home/user
-substate: '42'
-Variable_List: QQ_DEBUG=true,QQ_ENV_SET=true,AMS_SITE_SUPPORT=linuxsupport@example.com,PBS_O_LOGNAME=user,PBS_O_QUEUE=gpu,PBS_O_HOST=host.example.com,SCRATCHDIR=/scratch/user/job_123456,SCRATCH=/scratch/user/job_123456,SINGULARITY_TMPDIR=/scratch/user/job_123456,SINGULARITY_CACHEDIR=/scratch/user/job_123456
-etime: Sun Sep 21 00:00:00 2025
-umask: '77'
-run_count: '1'
-eligible_time: 00:00:00
-project: _pbs_project_default
-Submit_Host: host.example.com
-credential_id: user@EXAMPLE
-credential_validity: Mon Sep 22 06:38:19 2025
-"""
-    )
-
-
-def test_pbs_job_info_to_yaml_empty():
-    job = _make_jobinfo_with_info({})
-    assert job.to_yaml().strip() == "Job Id: '1234'"
-
-
-def test_pbs_job_info_is_empty():
-    job = _make_jobinfo_with_info({"Submit_Host": "random.machine.org"})
-    assert not job.is_empty()
-
-
-def test_pbs_job_info_is_empty_false():
-    job = _make_jobinfo_with_info({})
-    assert job.is_empty()
-
-
-def test_pbs_job_get_account():
-    job = _make_jobinfo_with_info(
-        {"Submit_Host": "random.machine.org", "account": "fake-account"}
-    )
-    assert job.get_account() is None
-
-
-@pytest.mark.parametrize(
-    "job_id,expected",
-    [
-        ("1234.server", 1234),
-        ("0007.host", 7),
-        ("9", 9),
-        ("42abc", 42),
-        ("12345678[]", 12345678),
-        ("12345678[].fake.server.org", 12345678),
-    ],
-)
-def test_pbs_job_get_id_int(job_id, expected):
-    job = PBSJob.__new__(PBSJob)
-    job._job_id = job_id
-    assert job.get_id_int() == expected
-
-
-@pytest.mark.parametrize("job_id", ["abc123", "", "!@#"])
-def test_pbs_job_get_id_int_returns_none_for_invalid(job_id):
-    job = PBSJob.__new__(PBSJob)
-    job._job_id = job_id
-    assert job.get_id_int() is None
-
-
-def test_pbs_job_get_id_int_returns_none_on_conversion_failure():
-    job = PBSJob.__new__(PBSJob)
-    job._job_id = "123x"
-    with patch("qq_lib.batch.pbs.job.re.match", return_value=None):
-        assert job.get_id_int() is None
-
-
-@pytest.mark.parametrize(
-    "stderr, unreachable",
-    [
-        ("qstat: Unknown Job Id 123.pbs-m1.metacentrum.cz", False),
-        (
-            "Connection refused\nqstat: cannot connect to server pbs-m1 (errno=15010)",
-            True,
-        ),
-        ("", True),
-    ],
-)
-def test_pbs_job_update_distinguishes_unknown_job_from_unreachable_server(
-    stderr, unreachable
-):
-    with patch(
-        "qq_lib.batch.pbs.job.subprocess.run",
-        return_value=MagicMock(returncode=1, stdout="", stderr=stderr),
-    ):
-        job = PBSJob("123.pbs-m1.metacentrum.cz")
-
-    assert job.is_empty()
-    assert job.is_unreachable() is unreachable
-
-
-def test_pbs_job_update_success_is_not_unreachable():
-    with patch(
-        "qq_lib.batch.pbs.job.subprocess.run",
-        return_value=MagicMock(
-            returncode=0, stdout="Job Id: 123\n    job_state = R\n", stderr=""
-        ),
-    ):
-        job = PBSJob("123")
-
-    assert job.get_state() == BatchState.RUNNING
-    assert job.is_unreachable() is False
-
-
-def test_pbs_job_reads_job_variables_containing_escaped_commas():
+def test_input_dir_of_infinity_job():
+    # jobs submitted by Infinity report their input directory only in INF_INPUT_DIR
     job = PBSJob.from_dict(
-        "1.server",
-        {
-            "Variable_List": r"QQ_INPUT_DIR=/data/a\,b/job,QQ_INFO=/data/a\,b/job/job.qqinfo"
-        },
+        "1.server", {"Variable_List": "INF_INPUT_DIR=/data/infinity"}
     )
 
-    assert job.get_input_dir() == Path("/data/a,b/job")
-    assert job.get_info_file() == Path("/data/a,b/job/job.qqinfo")
+    assert job.get_input_dir() == Path("/data/infinity")
+
+
+@pytest.mark.usefixtures("sim")
+def test_unknown_job_is_empty():
+    job = PBSJob("42")
+
+    assert job.is_empty()
+    assert not job.is_unreachable()
+    assert job.get_state() == BatchState.UNKNOWN
+    assert job.get_name() is None
+    assert job.get_input_dir() is None
+    assert job.get_info_file() is None
+
+
+def test_job_on_unreachable_server_is_empty_and_unreachable(sim, qsub):
+    job_id = qsub("ok.sh")
+    sim.set_server_reachable("pbs1.qqsim", False)
+
+    job = PBSJob(job_id)
+
+    assert job.is_empty()
+    assert job.is_unreachable()
+
+
+def test_yaml_contains_the_job_id_and_attributes(sim, qsub):
+    sim.pause("start")
+    job_id = qsub("-N", "named", "ok.sh")
+
+    text = PBSJob(job_id).to_yaml()
+
+    assert text.startswith(f"Job Id: {job_id}\n")
+    assert "Job_Name: named\n" in text
+    assert "job_state: Q\n" in text
+
+
+@pytest.mark.parametrize(
+    ("info", "getter"),
+    [
+        ({"Resource_List.mem": "lots"}, PBSJob.get_mem),
+        ({"Resource_List.ncpus": "four"}, PBSJob.get_n_cpus),
+        ({"Resource_List.walltime": "forever"}, PBSJob.get_walltime),
+        ({"Exit_status": "oops"}, PBSJob.get_exit_code),
+        ({"stime": "yesterday"}, PBSJob.get_start_time),
+        (
+            {"resources_used.cpupercent": "abc", "Resource_List.ncpus": "2"},
+            PBSJob.get_util_cpu,
+        ),
+        ({"resources_used.cpupercent": "100"}, PBSJob.get_util_cpu),
+        (
+            {"resources_used.mem": "abc", "Resource_List.mem": "1gb"},
+            PBSJob.get_util_mem,
+        ),
+        ({"resources_used.mem": "1gb"}, PBSJob.get_util_mem),
+        (
+            {"estimated.start_time": "soon", "estimated.exec_vnode": "(node1)"},
+            PBSJob.get_estimated,
+        ),
+        ({"estimated.start_time": "Sun Sep 21 00:00:00 2025"}, PBSJob.get_estimated),
+        ({"Job_Owner": ""}, PBSJob.get_user),
+    ],
+)
+def test_unreadable_attributes_are_reported_as_missing(info, getter):
+    job = PBSJob.from_dict("1.server", info)
+
+    assert getter(job) is None
+
+
+def test_job_without_information_reports_nothing():
+    job = PBSJob.from_dict("1.server", {"Variable_List": "SOMETHING=else"})
+
+    assert job.get_walltime() is None
+    assert job.get_util_cpu() is None
+    assert job.get_util_mem() is None
+    assert job.get_input_dir() is None
+    assert job.get_info_file() is None
+    assert job.get_comment() is None
+
+
+@pytest.mark.parametrize(
+    ("info", "state"),
+    [
+        ({"job_state": "X"}, BatchState.FAILED),
+        ({"job_state": "F", "Exit_status": "0"}, BatchState.FINISHED),
+        ({"job_state": "B"}, BatchState.UNKNOWN),
+        ({"job_state": "W"}, BatchState.WAITING),
+        ({"job_state": "S"}, BatchState.SUSPENDED),
+        ({"job_state": "T"}, BatchState.MOVING),
+    ],
+)
+def test_states_not_produced_by_the_simulator(info, state):
+    assert PBSJob.from_dict("1.server", info).get_state() == state
+
+
+def test_array_job_is_recognized():
+    assert PBSJob.from_dict("1[].server", {"array": "True"}).is_array_job()
+    assert not PBSJob.from_dict("1.server", {}).is_array_job()
+
+
+def test_pbs_jobs_have_no_account_and_no_steps():
+    job = PBSJob.from_dict("1.server", {})
+
+    assert job.get_account() is None
+    assert job.get_steps() == []
+    assert job.get_step_id() is None
+
+
+def test_jobs_from_ids_keep_the_order_and_report_unknown_jobs_as_empty(qsub):
+    first = qsub("ok.sh")
+    second = qsub("ok.sh")
+
+    jobs = PBS.get_batch_jobs_from_ids([second, "99", first, "abc"])
+
+    assert [j.get_id() for j in jobs] == [second, "99.pbs1.qqsim", first, "abc"]
+    assert [j.is_empty() for j in jobs] == [False, True, False, True]
+
+
+@pytest.mark.usefixtures("sim")
+def test_jobs_from_no_ids():
+    assert PBS.get_batch_jobs_from_ids([]) == []
+
+
+@pytest.fixture
+def jobs_of_two_users(sim, qsub):
+    """Job 1 (finished) and 2 (queued) of the current user, job 3 (queued) of alice."""
+    finished = qsub("ok.sh")
+    sim.wait_for(finished, "F")
+    sim.pause("start")
+    queued = qsub("ok.sh")
+    other = qsub("ok.sh", user="alice")
+    return finished, queued, other
+
+
+@pytest.mark.parametrize(
+    ("method", "mine_only", "with_finished"),
+    [
+        (PBS.get_unfinished_batch_jobs, True, False),
+        (PBS.get_batch_jobs, True, True),
+        (PBS.get_all_unfinished_batch_jobs, False, False),
+        (PBS.get_all_batch_jobs, False, True),
+    ],
+)
+def test_job_listings(sim, jobs_of_two_users, method, mine_only, with_finished):
+    finished, queued, other = jobs_of_two_users
+    args = (sim.env["USER"],) if mine_only else ()
+
+    ids = sorted(j.get_id() for j in method(*args))
+
+    expected = (
+        {queued}
+        | ({finished} if with_finished else set())
+        | (set() if mine_only else {other})
+    )
+    assert ids == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("method", "mine_only"),
+    [
+        (PBS.get_unfinished_batch_jobs, True),
+        (PBS.get_batch_jobs, True),
+        (PBS.get_all_unfinished_batch_jobs, False),
+        (PBS.get_all_batch_jobs, False),
+    ],
+)
+def test_job_listing_of_another_server(sim, job_dir, method, mine_only):
+    sim.pause("start")
+    sim.command("qsub", ["-q", "cpu", "ok.sh"], job_dir)
+    sim.command("qsub", ["-q", "default@pbs2.qqsim", "ok.sh"], job_dir)
+    args = (sim.env["USER"],) if mine_only else ()
+
+    jobs = method(*args, server="pbs2.qqsim")
+
+    assert [j.get_id() for j in jobs] == ["1.pbs2.qqsim"]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: PBS.get_unfinished_batch_jobs("user"),
+        lambda: PBS.get_batch_jobs("user"),
+        lambda: PBS.get_all_unfinished_batch_jobs(),
+        lambda: PBS.get_all_batch_jobs(),
+    ],
+)
+def test_job_listing_fails_when_the_server_is_unreachable(sim, call):
+    sim.set_server_reachable("pbs1.qqsim", False)
+
+    with pytest.raises(QQError, match="cannot connect to server pbs1.qqsim"):
+        call()
+
+
+def test_jobs_are_sorted_by_number():
+    jobs = [PBSJob.from_dict(i, {}) for i in ("10.s", "9.s", "abc", "100.s")]
+
+    PBS.sort_jobs(jobs)
+
+    assert [j.get_id() for j in jobs] == ["abc", "9.s", "10.s", "100.s"]
+
+
+def test_only_known_jobs_are_valid_dependencies(qsub):
+    job_id = qsub("ok.sh")
+
+    assert PBS.is_valid_dependency(job_id)
+    assert not PBS.is_valid_dependency("99")
+
+
+def test_job_id_is_taken_from_the_batch_environment(monkeypatch):
+    monkeypatch.setenv("PBS_JOBID", "7.pbs1.qqsim")
+
+    assert PBS.get_job_id() == "7.pbs1.qqsim"
+
+
+def test_working_directory_is_created_inside_the_scratch_directory(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SCRATCHDIR", str(tmp_path))
+
+    work_dir = PBS.create_work_dir_on_scratch("1.pbs1.qqsim")
+
+    assert work_dir == tmp_path / "main"
+    assert work_dir.is_dir()
+
+
+def test_working_directory_requires_a_scratch_directory(monkeypatch):
+    monkeypatch.delenv("SCRATCHDIR", raising=False)
+
+    with pytest.raises(QQError, match="Scratch directory for job '1' is undefined"):
+        PBS.create_work_dir_on_scratch("1")

@@ -634,3 +634,12 @@ Job Id: 124.pbs-m1.metacentrum.cz
         ({"job_state": "R"}, "123.pbs-m1.metacentrum.cz"),
         ({"job_state": "Q"}, "124.pbs-m1.metacentrum.cz"),
     ]
+
+
+def test_parse_multi_pbs_dump_to_dictionaries_closes_block_before_unknown_object():
+    text = "Job Id: 1.server\n    job_state = R\nqstat: Unknown Job Id 2.server\n"
+
+    assert parse_multi_pbs_dump_to_dictionaries(text, "Job Id") == [
+        ({"job_state": "R"}, "1.server"),
+        ({}, "2.server"),
+    ]
