@@ -10,6 +10,7 @@
 - Fixed `qq kill --force` potentially not killing the job on Slurm.
 - Allow submission of jobs from directories containing spaces on Slurm.
 - Properly parse `(null)` in Slurm `NodeList` and `AvailableFeatures`.
+- When the number of jobs cannot be collected for a Slurm partition, an error is raised instead of reporting 0 jobs.
 
 ### Internal changes
 

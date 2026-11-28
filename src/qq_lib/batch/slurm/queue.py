@@ -307,7 +307,8 @@ class SlurmQueue(BatchQueueInterface):
         self._other_jobs = 0
 
         # get the numbers of jobs in the queue by individual states
-        command = f'squeue -p {self._name} -h -o "%T" | uniq -c'
+        # without pipefail, the exit code of uniq would hide a failure of squeue
+        command = f'set -o pipefail; squeue -p {self._name} -h -o "%T" | uniq -c'
         logger.debug(command)
 
         result = subprocess.run(

@@ -109,10 +109,6 @@ def test_partitions_cannot_be_listed_when_slurm_fails(sim):
         SlurmIT4I.get_queues()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-007: a failure of squeue is hidden by the exit code of 'uniq -c'",
-)
 def test_job_numbers_cannot_be_obtained_when_slurm_fails(sim):
     sim.fail("squeue", stderr="slurm_load_jobs error: Socket timed out")
 
