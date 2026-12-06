@@ -353,3 +353,26 @@ def test_remote_file_that_cannot_be_parsed(sim, tmp_path):
 
     with pytest.raises(QQError, match="Could not parse the qq info file"):
         Info.from_file(file, host="frontend.qqsim")
+
+
+@pytest.mark.parametrize(
+    ("custom_name", "base_name"), [(None, "script.sh"), ("equil", "equil")]
+)
+def test_custom_name_is_kept_in_the_file(tmp_path, sample_info, custom_name, base_name):
+    sample_info.custom_name = custom_name
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+
+    loaded = Info.from_file(file)
+
+    assert loaded.custom_name == custom_name
+    assert loaded.base_name == base_name
+    assert ("custom_name" in yaml.safe_load(file.read_text())) == bool(custom_name)
+
+
+def test_custom_name_that_looks_like_a_number_stays_a_string(tmp_path, sample_info):
+    sample_info.custom_name = "007"
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+
+    assert Info.from_file(file).custom_name == "007"

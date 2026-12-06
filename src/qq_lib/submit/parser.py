@@ -163,6 +163,17 @@ class Parser:
             return str(queue)
         return None
 
+    def get_name(self) -> str | None:
+        """
+        Return the job name specified in the script.
+
+        Returns:
+            Job name, or None if not set.
+        """
+        if (name := self._options.get("name")) is not None:
+            return str(name)
+        return None
+
     def get_job_type(self) -> JobType | None:
         """
         Return the job type specified in the script.

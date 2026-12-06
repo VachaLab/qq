@@ -103,6 +103,7 @@ class Resubmitter(Operator):
             # since the script may not be reachable on the current compute node, do not check it
             # it's reasonable to assume the script is valid since it has already been submitted before
             skip_checks=True,
+            name=informer.info.custom_name,
         )
 
     @staticmethod

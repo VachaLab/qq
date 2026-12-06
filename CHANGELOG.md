@@ -1,6 +1,7 @@
 ## Version 0.15.0
 
 - **BREAKING CHANGE:** As announced in qq v0.14, archive formats now MUST be printf-style patterns.
+- Jobs can now be given a custom name at submission using `-n`/`--name` or the `name` qq directive.
 - Scratch root on Karolina and LUMI is now configurable.
 
 ### Bug fixes
@@ -19,6 +20,7 @@
 - Fixed the warning about an odd number of allocated CPU threads on LUMI, which showed the number of CPU cores instead.
 - A qq directive with a non-numeric value for a numeric option (e.g. `# qq ncpus eight`) is now rejected at submission with a clear error.
 - The QOS of a user on Slurm is now cached after the first lookup, so checking the availability of partitions no longer calls `sacctmgr` every time.
+- A loop or continuous job is no longer continued if its name differs from the name of the previous job.
 
 ### Internal changes
 

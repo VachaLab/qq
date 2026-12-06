@@ -265,9 +265,9 @@ class Respawner(Operator):
         logger.info(f"Archiving qq runtime files from cycle '{loop_info.current}'.")
         archiver.archive_runtime_files(
             # we need to escape the '+' character
-            construct_loop_job_name(
-                informer.info.script_name, loop_info.current
-            ).replace("+", "\\+"),
+            construct_loop_job_name(informer.info.base_name, loop_info.current).replace(
+                "+", "\\+"
+            ),
             loop_info.current,
         )
 
@@ -311,4 +311,5 @@ class Respawner(Operator):
             server=informer.info.server,
             interpreter=informer.info.interpreter,
             resubmit_from=informer.info.resubmit_from,
+            name=informer.info.custom_name,
         )

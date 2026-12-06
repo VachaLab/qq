@@ -3,6 +3,7 @@
 
 import getpass
 import os
+import re
 import socket
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,10 @@ if TYPE_CHECKING:
     from qq_lib.properties.resubmit_host import ResubmitHost
 
 logger = get_logger(__name__)
+
+# a custom job name is used as the stem of the qq runtime files
+# and must not contain a dot, since everything after the dot would be treated as a suffix
+_VALID_JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
 class Submitter:
@@ -69,6 +74,7 @@ class Submitter:
         interpreter: Interpreter | None = None,
         resubmit_from: list[ResubmitHost] | None = None,
         skip_checks: bool = False,
+        name: str | None = None,
     ):
         """
         Initialize a Submitter instance.
@@ -100,9 +106,11 @@ class Submitter:
             resubmit_from: List of hosts from which a loop/continuous job should be resubmitted.
                 Must only be specified for loop/continuous jobs!
             skip_checks: If `True`, the script is not checked for availability and validity before submitting the job.
+            name: Optional custom name of the job. If not specified, the job is named after the script.
+                For loop jobs, the cycle number is appended to the name.
 
         Raises:
-            QQError: If the script does not exist or has an invalid shebang line.
+            QQError: If the script does not exist, has an invalid shebang line, or the job name is invalid.
         """
 
         self._batch_system = batch_system
@@ -114,6 +122,7 @@ class Submitter:
         self._script = script
         self._input_dir = logical_resolve(script).parent
         self._script_name = script.name
+        self._name = Submitter._check_name(name)
         self._job_name = self._construct_job_name()
         self._info_file = construct_info_file_path(self._input_dir, self._job_name)
         self._resources = resources
@@ -204,6 +213,7 @@ class Submitter:
             job_id=job_id,
             job_name=self._job_name,
             script_name=self._script_name,
+            custom_name=self._name,
             queue=self._queue,
             job_type=self._job_type,
             input_machine=socket.getfqdn(remote or ""),
@@ -232,25 +242,44 @@ class Submitter:
         Returns:
             True if the job is a valid continuation of a previous loop/continuous job,
             False otherwise.
+
+        Raises:
+            QQError: If the job would continue a previous loop/continuous job
+                but its name does not match the name of the previous job.
         """
         try:
             # there should only be one info file for both loop jobs (runtime files are archived)
             # and continuous jobs (runtime files overwrite each other)
             info_file = get_info_file(self._input_dir)
             informer = Informer.from_file(info_file)
+        except QQError as e:
+            logger.debug(f"Could not read an info file: {e}")
+            return False
 
-            if self._loop_job_continues_loop(
-                informer
-            ) or self._continuous_job_continues_loop(informer):
-                logger.debug("Valid loop job with a correct cycle or a continuous job.")
-                return True
+        if not self._loop_job_continues_loop(
+            informer
+        ) and not self._continuous_job_continues_loop(informer):
             logger.debug(
                 "Detected info file does not correspond to a resubmittable job."
             )
             return False
-        except QQError as e:
-            logger.debug(f"Could not read an info file: {e}")
-            return False
+
+        # the runtime files of the previous job are found using its name,
+        # so the job must keep its name
+        if (previous_name := informer.info.base_name) != self._get_base_name():
+            hint = (
+                f"Use '-n {informer.info.custom_name}'"
+                if informer.info.custom_name
+                else f"Submit '{informer.info.script_name}' without a custom name"
+            )
+            raise QQError(
+                f"The previous job in the submission directory was named '{previous_name}', "
+                f"but this job would be named '{self._get_base_name()}'. "
+                f"Loop and continuous jobs must keep their name. {hint}"
+            )
+
+        logger.debug("Valid loop job with a correct cycle or a continuous job.")
+        return True
 
     def _loop_job_continues_loop(self, previous: Informer) -> bool:
         """
@@ -476,12 +505,45 @@ class Submitter:
         Returns:
             The constructed job name.
         """
-        # for standard jobs, use script name
-        if not self._loop_info:
-            return self._script_name
+        base_name = self._get_base_name()
 
-        # for loop jobs, use script_name with cycle number
-        return construct_loop_job_name(self._script_name, self._loop_info.current)
+        # for standard jobs, use the base name as is
+        if not self._loop_info:
+            return base_name
+
+        # for loop jobs, use the base name with cycle number
+        return construct_loop_job_name(base_name, self._loop_info.current)
+
+    def _get_base_name(self) -> str:
+        """
+        Get the name of the job without the cycle number.
+
+        Returns:
+            The custom job name if provided, otherwise the name of the script.
+        """
+        return self._name or self._script_name
+
+    @staticmethod
+    def _check_name(name: str | None) -> str | None:
+        """
+        Check that a custom job name is valid.
+
+        Args:
+            name: The custom job name or `None`.
+
+        Returns:
+            The provided name.
+
+        Raises:
+            QQError: If the name is invalid.
+        """
+        if name is not None and not _VALID_JOB_NAME.fullmatch(name):
+            raise QQError(
+                f"Invalid job name '{name}': the name can only contain letters, digits, underscores, and dashes, "
+                "and must start with a letter or a digit"
+            )
+
+        return name
 
 
 def _kill_job_without_info_file(batch_system: AnyBatchClass, job_id: str) -> None:

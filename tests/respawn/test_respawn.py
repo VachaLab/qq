@@ -270,3 +270,41 @@ def test_cycle_in_the_input_directory_continues_without_a_warning(sim, qq, job_d
     assert result.exit_code == 0
     assert not result.logged("still exists", "WARNING")
     assert sim.job(_respawned_id(result)).name == "job+0002.sh"
+
+
+def test_job_with_a_custom_name_is_respawned_with_it(sim, qq, job_dir):
+    write_script(job_dir, "exit 1", "queue cpu", "ncpus 1")
+    qq("submit", "-n", "equil", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    result = qq("respawn", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert sim.job(_respawned_id(result)).name == "equil"
+    assert info(job_dir, "equil").info.custom_name == "equil"
+
+
+def test_loop_job_with_a_custom_name_continues_with_the_next_cycle(sim, qq, job_dir):
+    write_script(
+        job_dir,
+        "echo next > $QQ_ARCHIVE_NEXT.dat",
+        "queue cpu",
+        "ncpus 1",
+        "job-type loop",
+        "loop-end 3",
+        "archive-mode always",
+    )
+    sim.pause("start")
+    first = submitted_id(qq("submit", "-n", "equil", "job.sh", cwd=job_dir))
+    sim.fail("qsub", times=100)
+    sim.resume("start")
+    sim.wait_for(first, "F")
+    sim.clear_failures("qsub")
+
+    result = qq("respawn", "--force-continue", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert sim.job(_respawned_id(result)).name == "equil+0002"
+    # the runtime files of cycle 1 are archived like after a normal cycle
+    assert "storage/job0001.qqinfo" in files(job_dir)
+    assert not [name for name in files(job_dir) if name.startswith("equil+0001")]

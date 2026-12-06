@@ -175,7 +175,7 @@ class Runner:
             self._archiver.archive_runtime_files(
                 # we need to escape the '+' character
                 construct_loop_job_name(
-                    self._informer.info.script_name,
+                    self._informer.info.base_name,
                     self._informer.info.loop_info.current - 1,
                 ).replace("+", "\\+"),
                 self._informer.info.loop_info.current - 1,

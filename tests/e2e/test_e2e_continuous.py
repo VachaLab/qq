@@ -83,3 +83,14 @@ def test_continuous_job_stops_when_a_run_does_not_succeed(
     assert _runs(job_dir) == 3
     assert len(sim.jobs()) == (4 if killed else 3)
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
+
+
+def test_continuous_job_with_a_custom_name_keeps_it(sim, qq, script, job_dir):
+    script(job_dir, THREE_RUNS, "job-type continuous")
+
+    qq("submit", "-n", "equil", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    assert [job.name for job in sim.jobs()] == ["equil"] * 3
+    assert _runs(job_dir) == 3
+    assert [p.name for p in job_dir.glob("*.qqinfo")] == ["equil.qqinfo"]

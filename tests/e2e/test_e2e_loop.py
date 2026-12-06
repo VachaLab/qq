@@ -233,3 +233,31 @@ def test_loop_job_in_the_input_directory(sim, qq, script, job_dir):
     assert (job_dir / "from_archive2.txt").read_text() == "1\n"
     assert not [name for name in _names(job_dir) if name.startswith("job0")]
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
+
+
+def test_loop_job_with_a_custom_name_runs_all_cycles(sim, qq, script, job_dir):
+    script(job_dir, CYCLE, "job-type loop", "loop-end 3", "name equil")
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    assert [job.name for job in sim.jobs()] == [
+        "equil+0001",
+        "equil+0002",
+        "equil+0003",
+    ]
+    info = qq("info", "--brief", cwd=job_dir)
+    assert list(info.states().values()) == ["finished"]
+    assert info.says("[3/3]")
+    assert (job_dir / "from_archive3.txt").read_text() == "2\n"
+    # the runtime files of the earlier cycles are archived, those of the last one are not
+    for cycle in ("job0001", "job0002"):
+        assert {f"{cycle}.qqinfo", f"{cycle}.out", f"{cycle}.err"} <= _names(
+            job_dir / "storage"
+        )
+    assert "equil+0003.qqinfo" in _names(job_dir)
+    assert not [
+        name
+        for name in _names(job_dir)
+        if name.startswith(("equil+0001", "equil+0002"))
+    ]

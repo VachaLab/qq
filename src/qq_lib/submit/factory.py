@@ -82,6 +82,7 @@ class SubmitterFactory:
             queue=queue,
             account=self._get_account(),
             script=self._script,
+            name=self._get_name(),
             job_type=job_type,
             resources=self._get_resources(BatchSystem, queue, server),
             loop_info=loop_info,
@@ -328,6 +329,20 @@ class SubmitterFactory:
             The account name or None if not defined.
         """
         return self._kwargs.get("account") or self._parser.get_account()
+
+    def _get_name(self) -> str | None:
+        """
+        Determine the custom name of the job.
+
+        Priority:
+            1. Command-line specification
+            2. Name specified in the script
+
+        Returns:
+            The custom job name or None if not defined.
+        """
+        # `or` cannot be used here, since an invalid empty name would be silently replaced
+        return _first_not_none(self._kwargs.get("name"), self._parser.get_name())
 
     def _get_transfer_mode(self) -> list[TransferMode]:
         """

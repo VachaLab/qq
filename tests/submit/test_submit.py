@@ -595,3 +595,171 @@ def test_help_without_a_batch_system(sim, tmp_path):
 
     assert result.returncode == 0
     assert "no batch system detected" in " ".join(result.stdout.split())
+
+
+@pytest.mark.parametrize(
+    ("qqsim_cluster", "queue"),
+    [(None, "cpu"), ("slurm-it4i", "qcpu"), ("slurm-lumi", "small")],
+    indirect=["qqsim_cluster"],
+)
+@pytest.mark.parametrize(
+    ("args", "directives"),
+    [
+        (["-n", "equil"], []),
+        (["--name", "equil"], []),
+        ([], ["name equil"]),
+        (["-n", "equil"], ["name other"]),
+    ],
+)
+def test_job_is_submitted_with_a_custom_name(sim, qq, job_dir, queue, args, directives):
+    write_script(
+        job_dir, "", f"queue {queue}", "account proj-1", "ncpus 1", *directives
+    )
+    sim.pause("start")
+
+    result = qq("submit", *args, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert sim.job(submitted_id(result)).name == "equil"
+    job_info = info(job_dir, "equil").info
+    assert job_info.job_name == "equil"
+    assert job_info.script_name == "job.sh"
+    assert job_info.custom_name == "equil"
+    assert (job_info.stdout_file, job_info.stderr_file) == ("equil.out", "equil.err")
+    assert files(job_dir) == {"job.sh", "equil.qqinfo"}
+    # the job is found through its info file
+    assert qq("info", cwd=job_dir).exit_code == 0
+
+
+def test_job_without_a_custom_name_is_named_after_its_script(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu", "ncpus 1")
+    sim.pause("start")
+
+    qq("submit", "job.sh", cwd=job_dir)
+
+    assert info(job_dir).info.custom_name is None
+    assert "custom_name:" not in (job_dir / "job.qqinfo").read_text()
+
+
+@pytest.mark.parametrize("name", ["1", "Equil_2-b", "007", "a" * 100])
+def test_valid_custom_names(sim, qq, job_dir, name):
+    write_script(job_dir, "", "queue cpu", "ncpus 1")
+    sim.pause("start")
+
+    result = qq("submit", "-n", name, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert sim.job(submitted_id(result)).name == name
+    assert info(job_dir, name).info.custom_name == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "eq.v2", "eq.sh", "-eq", "_eq", "eq 2", "eq/2", "eq+2", "eq(2)", "rovnováha"],
+)
+def test_invalid_custom_names_are_refused(sim, qq, job_dir, name):
+    write_script(job_dir, "", "queue cpu", "ncpus 1")
+
+    result = qq("submit", f"--name={name}", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(f"Invalid job name '{name}'", "ERROR")
+    assert sim.jobs() == []
+    assert files(job_dir) == {"job.sh"}
+
+
+def test_invalid_custom_name_in_a_directive_is_refused(sim, qq, job_dir):
+    write_script(job_dir, "", "queue cpu", "ncpus 1", "name eq.v2")
+
+    result = qq("submit", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("Invalid job name 'eq.v2'", "ERROR")
+    assert sim.jobs() == []
+
+
+def _finished_loop_job(sim, qq, job_dir, *args):
+    """A loop job whose two cycles finished."""
+    write_script(
+        job_dir,
+        "echo $QQ_LOOP_CURRENT > $QQ_ARCHIVE_NEXT.dat",
+        "queue cpu",
+        "ncpus 1",
+        "job-type loop",
+        "loop-end 2",
+    )
+    assert qq("submit", *args, "job.sh", cwd=job_dir).exit_code == 0
+    sim.wait_until_idle()
+
+
+@pytest.mark.parametrize(
+    ("first", "extension"),
+    [([], []), (["-n", "equil"], ["-n", "equil"])],
+)
+def test_loop_job_with_the_same_name_is_extended(sim, qq, job_dir, first, extension):
+    _finished_loop_job(sim, qq, job_dir, *first)
+
+    result = qq("submit", *extension, "--loop-end", "3", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    sim.wait_until_idle()
+    assert len(sim.jobs()) == 3
+    name = "equil" if first else "job"
+    assert sim.jobs()[-1].name == f"{name}+0003" + ("" if first else ".sh")
+    # the runtime files of cycle 2 were archived when cycle 3 started
+    # (the archive format does not depend on the job name)
+    assert "storage/job0002.qqinfo" in files(job_dir)
+    assert [p.name for p in job_dir.glob("*.qqinfo")] == [f"{name}+0003.qqinfo"]
+
+
+@pytest.mark.parametrize(
+    ("first", "extension", "message"),
+    [
+        (
+            [],
+            ["-n", "equil"],
+            (
+                "The previous job in the submission directory was named 'job.sh', "
+                "but this job would be named 'equil'. Loop and continuous jobs must keep "
+                "their name. Submit 'job.sh' without a custom name"
+            ),
+        ),
+        (
+            ["-n", "equil"],
+            [],
+            (
+                "was named 'equil', but this job would be named 'job.sh'. "
+                "Loop and continuous jobs must keep their name. Use '-n equil'"
+            ),
+        ),
+        (
+            ["-n", "equil"],
+            ["-n", "prod"],
+            "was named 'equil', but this job would be named 'prod'",
+        ),
+    ],
+)
+def test_loop_job_with_another_name_is_not_extended(
+    sim, qq, job_dir, first, extension, message
+):
+    _finished_loop_job(sim, qq, job_dir, *first)
+
+    result = qq("submit", *extension, "--loop-end", "3", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(message, "ERROR")
+    assert len(sim.jobs()) == 2
+
+
+def test_continuous_job_with_another_name_is_not_submitted_again(sim, qq, job_dir):
+    write_script(job_dir, "exit $QQ_NO_RESUBMIT", "queue cpu", "job-type continuous")
+    qq("submit", "-n", "equil", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    refused = qq("submit", "job.sh", cwd=job_dir)
+    accepted = qq("submit", "-n", "equil", "job.sh", cwd=job_dir)
+
+    assert refused.exit_code == CFG.exit_codes.default
+    assert refused.logged("Use '-n equil'", "ERROR")
+    assert accepted.exit_code == 0
+    assert [job.name for job in sim.jobs()] == ["equil", "equil"]

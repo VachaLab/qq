@@ -112,6 +112,14 @@ Command-line options apply to all submitted scripts, but each script's own qq di
     help="Account to use for the job. Only needed in environments with accounting (e.g., IT4Innovations).",
 )
 @optgroup.option(
+    "-n",
+    "--name",
+    type=str,
+    default=None,
+    help="Name of the job. Defaults to the script name. Letters, digits, underscores, and dashes only. "
+    "For loop jobs, the cycle number is appended.",
+)
+@optgroup.option(
     "--job-type",
     type=str,
     default=None,

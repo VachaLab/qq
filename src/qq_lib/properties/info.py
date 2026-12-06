@@ -113,6 +113,10 @@ class Info:
     # List of dependencies.
     depend: list[Depend] = field(default_factory=list)
 
+    # Custom job name provided at submission
+    # `None` indicates that the job is named after its script
+    custom_name: str | None = None
+
     # Loop job-associated information.
     loop_info: LoopInfo | None = None
 
@@ -147,6 +151,16 @@ class Info:
 
     # Exit code of qq run
     job_exit_code: int | None = None
+
+    @property
+    def base_name(self) -> str:
+        """
+        Name of the job without the cycle number of a loop job.
+
+        Returns:
+            The custom job name if provided at submission, otherwise the name of the script.
+        """
+        return self.custom_name or self.script_name
 
     @classmethod
     def from_file(cls, file: Path, host: str | None = None) -> Self:
