@@ -873,6 +873,20 @@ def test_get_panel_width_with_min_and_max(
     assert result == expected
 
 
+@pytest.fixture
+def yaml_caches():
+    """
+    Clear the cached YAML loader and dumper after the test.
+
+    The tests below fill the caches with fake values, which qq would otherwise
+    use for every YAML file written or read later in the same process.
+    """
+    yield
+    load_yaml_dumper.cache_clear()
+    load_yaml_loader.cache_clear()
+
+
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_dumper_cdumper_available():
     fake_yaml = types.SimpleNamespace(CDumper="CDumperMock")
 
@@ -884,6 +898,7 @@ def test_load_yaml_dumper_cdumper_available():
     assert result == "CDumperMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_dumper_fallback_to_dumper():
     fake_yaml = types.SimpleNamespace(Dumper="DumperMock")
 
@@ -900,6 +915,7 @@ def test_load_yaml_dumper_fallback_to_dumper():
     assert result == "DumperMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_common_load_yaml_dumper_cache_hits():
     fake_yaml = types.SimpleNamespace(CDumper="CDumperMock")
 
@@ -914,6 +930,7 @@ def test_common_load_yaml_dumper_cache_hits():
     assert imp.call_count == 1
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_loader_csafe_loader_available():
     fake_yaml = types.SimpleNamespace(CSafeLoader="CSafeLoaderMock")
 
@@ -925,6 +942,7 @@ def test_load_yaml_loader_csafe_loader_available():
     assert result == "CSafeLoaderMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_loader_fallback_to_safe_loader():
     fake_yaml = types.SimpleNamespace(SafeLoader="SafeLoaderMock")
 
@@ -941,6 +959,7 @@ def test_load_yaml_loader_fallback_to_safe_loader():
     assert result == "SafeLoaderMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_common_load_yaml_loader_cache_hits():
     fake_yaml = types.SimpleNamespace(CSafeLoader="CSafeLoaderMock")
 

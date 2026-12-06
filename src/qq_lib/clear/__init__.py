@@ -9,7 +9,7 @@ qq-generated runtime files from a directory. Files associated with active
 or successfully completed jobs are preserved unless forced removal is requested.
 """
 
-from .clearer import Clearer
+lazy from .clearer import Clearer
 
 __all__ = [
     "Clearer",

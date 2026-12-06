@@ -1,19 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import copy
 from typing import TYPE_CHECKING
+lazy import copy
 
-from qq_lib.archive.archiver import Archiver
-from qq_lib.clear import Clearer
-from qq_lib.core.common import construct_loop_job_name
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.operator import Operator
-from qq_lib.properties.depend import filter_dependencies
-from qq_lib.properties.states import RealState
-from qq_lib.submit import Submitter
-from qq_lib.wipe import Wiper
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.clear import Clearer
+lazy from qq_lib.core.common import construct_loop_job_name
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.properties.depend import filter_dependencies
+lazy from qq_lib.properties.states import RealState
+lazy from qq_lib.submit import Submitter
+lazy from qq_lib.wipe import Wiper
 
 if TYPE_CHECKING:
     from qq_lib.info import Informer

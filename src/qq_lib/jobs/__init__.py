@@ -12,6 +12,6 @@ on information obtained directly from the batch system
 and does not use qq info files.
 """
 
-from .presenter import JobsPresenter
+lazy from .presenter import JobsPresenter
 
 __all__ = ["JobsPresenter"]

@@ -10,7 +10,7 @@ the job's main execution node. It handles queued jobs, missing destinations,
 and state-based safety checks.
 """
 
-from .goer import Goer
+lazy from .goer import Goer
 
 __all__ = [
     "Goer",

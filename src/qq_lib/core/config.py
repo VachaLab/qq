@@ -12,11 +12,11 @@ The `Config` class loads user configuration from a TOML file (if available)
 and provides a globally accessible `CFG` instance.
 """
 
-import os
-import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
-from pathlib import Path
 from typing import Any, Self
+lazy import os
+lazy import tomllib
+lazy from pathlib import Path
 
 
 @dataclass(frozen=True)

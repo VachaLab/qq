@@ -2,21 +2,21 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, ClassVar
+lazy from datetime import datetime, timedelta
 
-from rich.console import Console, Group
-from rich.panel import Panel
-from rich.table import Table
-from rich.text import Text
 from tabulate import Line, TableFormat, tabulate
+lazy from rich.console import Console, Group
+lazy from rich.panel import Panel
+lazy from rich.table import Table
+lazy from rich.text import Text
 
-from qq_lib.core.common import (
+lazy from qq_lib.core.common import (
     format_duration_wdhhmmss,
     get_panel_width,
 )
-from qq_lib.core.config import CFG
-from qq_lib.properties.states import BatchState
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.properties.states import BatchState
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface import AnyBatchClass, BatchJobInterface

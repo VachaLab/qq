@@ -8,15 +8,19 @@ This module defines the `Resources` dataclass, which captures all CPU, GPU,
 memory, storage, walltime, and property requirements associated with a qq job.
 """
 
-import re
 from dataclasses import asdict, dataclass, fields
+lazy import re
 
-from qq_lib.core.common import equals_normalized, wdhms_to_hhmmss
-from qq_lib.core.error import QQError
-from qq_lib.core.field_coupling import FieldCoupling, HasCouplingMethods, coupled_fields
+from qq_lib.core.field_coupling import (
+    FieldCoupling,
+    HasCouplingMethods,
+    coupled_fields,
+)
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.common import equals_normalized, wdhms_to_hhmmss
+lazy from qq_lib.core.error import QQError
 
-from .size import Size
+lazy from .size import Size
 
 logger = get_logger(__name__)
 

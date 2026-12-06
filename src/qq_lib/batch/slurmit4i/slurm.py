@@ -1,21 +1,21 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import getpass
-import os
-import shutil
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
+lazy import getpass
+lazy import os
+lazy import shutil
+lazy from pathlib import Path
 
-from qq_lib.batch.interface import BatchInterface
 from qq_lib.batch.slurm import Slurm
-from qq_lib.batch.slurm.queue import SlurmQueue
-from qq_lib.core.common import equals_normalized
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.resubmit_host import ResubmitHost, WorkHost
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.batch.slurm.queue import SlurmQueue
+lazy from qq_lib.core.common import equals_normalized
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resubmit_host import ResubmitHost, WorkHost
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

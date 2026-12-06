@@ -1,31 +1,31 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import os
-import shlex
-import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
+lazy import os
+lazy import shlex
+lazy import shutil
+lazy import subprocess
+lazy from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from qq_lib.batch.interface import BatchInterface
-from qq_lib.batch.pbs.pbs import PBS
-from qq_lib.core.common import run_with_timeout
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.states import BatchState
+lazy from qq_lib.batch.pbs.pbs import PBS
+lazy from qq_lib.core.common import run_with_timeout
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.states import BatchState
 
-from .common import (
+from .job import SlurmJob
+from .node import SlurmNode
+from .queue import SlurmQueue
+lazy from .common import (
     SACCT_FIELDS,
     default_resources_from_dict,
     parse_slurm_dump_to_dictionary,
 )
-from .job import SlurmJob
-from .node import SlurmNode
-from .queue import SlurmQueue
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

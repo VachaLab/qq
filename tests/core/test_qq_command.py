@@ -41,3 +41,39 @@ def test_entry_point_of_the_binary(tmp_path):
 
     assert result.returncode == 0
     assert result.stdout == f"{__version__}\n"
+
+
+def test_lazily_imported_commands_match_their_definitions():
+    # `qq --help` lists the commands without importing them, from the data in `_COMMANDS`
+    import importlib
+
+    from qq_lib.qq import _COMMANDS
+
+    for name, lazy in _COMMANDS.items():
+        command = getattr(importlib.import_module(lazy.module), name)
+
+        assert command.name == name
+        assert command.get_short_help_str(1000) == lazy.short_help
+        assert command.hidden is lazy.hidden
+
+
+def test_help_does_not_import_the_commands(tmp_path):
+    code = (
+        "import sys; from qq_lib import cli\n"
+        "try:\n"
+        "    cli(['--help'])\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "print(sorted(m for m in sys.modules if m.endswith('.cli')))"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert "submit" in result.stdout
+    assert result.stdout.strip().splitlines()[-1] == "[]"

@@ -2,30 +2,30 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 import functools
-import inspect
-import os
-import shlex
-import socket
-import subprocess
 from abc import ABC, ABCMeta
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
+lazy import inspect
+lazy import os
+lazy import shlex
+lazy import socket
+lazy import subprocess
+lazy from pathlib import Path
 
-from qq_lib.core.common import convert_absolute_to_relative
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.path_pattern import (
+lazy from qq_lib.core.common import convert_absolute_to_relative
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.path_pattern import (
     PathPattern,
     build_expansion_script,
     parse_expansion_output,
 )
-from qq_lib.properties.resubmit_host import InputHost, ResubmitHost
+lazy from qq_lib.properties.resubmit_host import InputHost, ResubmitHost
 
-from .job import BatchJobInterface
-from .node import BatchNodeInterface
-from .queue import BatchQueueInterface
+lazy from .job import BatchJobInterface
+lazy from .node import BatchNodeInterface
+lazy from .queue import BatchQueueInterface
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

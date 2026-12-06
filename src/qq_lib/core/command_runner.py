@@ -2,19 +2,19 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import getpass
-import os
-import sys
-import threading
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, Self
+lazy import getpass
+lazy import os
+lazy import sys
+lazy import threading
+lazy from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+lazy from pathlib import Path
 
-from qq_lib.batch.interface import BatchInterface, BatchJobInterface
-from qq_lib.core.common import delayed_spinner, get_info_files, translate_server
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
-from qq_lib.info import Informer
+lazy from qq_lib.batch.interface import BatchInterface, BatchJobInterface
+lazy from qq_lib.core.common import delayed_spinner, get_info_files, translate_server
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.info import Informer
 
 if TYPE_CHECKING:
     import logging

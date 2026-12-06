@@ -1,26 +1,24 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import socket
-import subprocess
-from dataclasses import fields
 from typing import TYPE_CHECKING, ClassVar, Self
+lazy import socket
+lazy import subprocess
+lazy from dataclasses import fields
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.queue import BatchQueueInterface
-from qq_lib.batch.pbs.common import parse_pbs_dump_to_dictionary
-from qq_lib.core.common import hhmmss_to_duration, load_yaml_dumper
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.resources import Resources
+lazy from qq_lib.batch.pbs.common import parse_pbs_dump_to_dictionary
+lazy from qq_lib.core.common import hhmmss_to_duration, load_yaml_dumper
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.resources import Resources
 
 if TYPE_CHECKING:
     from datetime import timedelta
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class ACLData:
@@ -198,7 +196,10 @@ class PBSQueue(BatchQueueInterface):
         # we need to add queue name to the start of the dictionary
         to_dump = {"Queue": self._name} | self._info
         return yaml.dump(
-            to_dump, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            to_dump,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def get_default_resources(self) -> Resources:

@@ -3,13 +3,13 @@
 
 from typing import TYPE_CHECKING
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.operator import Operator
-from qq_lib.core.retryer import Retryer
-from qq_lib.properties.depend import Depend, DependType
-from qq_lib.submit import Submitter
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.retryer import Retryer
+lazy from qq_lib.properties.depend import Depend, DependType
+lazy from qq_lib.submit import Submitter
 
 if TYPE_CHECKING:
     from pathlib import Path

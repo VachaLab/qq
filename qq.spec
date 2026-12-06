@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 datas = []
 datas += copy_metadata('readchar')
@@ -10,7 +10,9 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    # the commands of qq are imported by name only when they are used (see `qq_lib.qq`),
+    # so PyInstaller cannot find them by itself
+    hiddenimports=collect_submodules("qq_lib"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

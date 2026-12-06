@@ -10,7 +10,7 @@ directory. It performs safety checks based on the job's real state, ensuring
 that synchronization is attempted only when a working directory actually exists.
 """
 
-from .syncer import Syncer
+lazy from .syncer import Syncer
 
 __all__ = [
     "Syncer",

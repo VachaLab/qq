@@ -11,8 +11,8 @@ metadata, and renders formatted status output using Rich presenters.
 
 from typing import TYPE_CHECKING, Self
 
-from qq_lib.info.informer import Informer
-from qq_lib.info.presenter import Presenter
+lazy from qq_lib.info.informer import Informer
+lazy from qq_lib.info.presenter import Presenter
 
 if TYPE_CHECKING:
     from pathlib import Path

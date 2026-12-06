@@ -2,10 +2,10 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.navigator import Navigator
-from qq_lib.properties.states import RealState
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.properties.states import RealState
 
 logger = get_logger(__name__)
 

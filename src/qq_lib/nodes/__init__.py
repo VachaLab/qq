@@ -13,6 +13,6 @@ then rendered by `NodesPresenter`, which produces a unified panel showing node
 availability, CPU/GPU capacities, scratch resources, and other relevant metrics.
 """
 
-from .presenter import NodesPresenter
+lazy from .presenter import NodesPresenter
 
 __all__ = ["NodesPresenter"]

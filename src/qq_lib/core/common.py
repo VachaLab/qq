@@ -8,27 +8,27 @@ This module provides helpers for working with qq job files, time durations,
 YAML I/O, string normalization, user prompts, path manipulation, and job-name construction.
 """
 
-import os
-import re
-import signal
-import subprocess
-import threading
 from contextlib import contextmanager, suppress
-from datetime import timedelta
 from functools import lru_cache
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import os
+lazy import re
+lazy import signal
+lazy import subprocess
+lazy import threading
+lazy from datetime import timedelta
+lazy from pathlib import Path
 
-import readchar
-from rich.console import Console
-from rich.live import Live
-from rich.text import Text
+lazy import readchar
+lazy from rich.console import Console
+lazy from rich.live import Live
+lazy from rich.text import Text
 
-from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.core.logical_paths import logical_resolve
 
-from .config import CFG
-from .error import QQError
 from .logger import get_logger
+lazy from .config import CFG
+lazy from .error import QQError
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable

@@ -15,8 +15,8 @@ normalizes these signals into a single coherent state used by qq operators.
 
 from enum import Enum
 
-from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.config import CFG
 
 logger = get_logger(__name__)
 

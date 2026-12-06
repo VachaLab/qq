@@ -1,19 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import getpass
-import os
-import shutil
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
+lazy import getpass
+lazy import os
+lazy import shutil
+lazy from pathlib import Path
 
-from qq_lib.batch.slurm import Slurm
 from qq_lib.batch.slurmit4i import SlurmIT4I
-from qq_lib.batch.slurmlumi.node import SlurmLumiNode
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.resources import Resources
+lazy from qq_lib.batch.slurm import Slurm
+lazy from qq_lib.batch.slurmlumi.node import SlurmLumiNode
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.resources import Resources
 
 if TYPE_CHECKING:
     from qq_lib.properties.depend import Depend

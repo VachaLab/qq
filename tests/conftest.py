@@ -3,8 +3,10 @@
 
 import atexit
 import contextlib
+import importlib
 import logging
 import os
+import pkgutil
 import re
 import shutil
 import sys
@@ -99,8 +101,11 @@ def qq_log(caplog: pytest.LogCaptureFixture):
 
     qq's loggers do not propagate to the root logger, so `caplog` alone does not see them.
     """
-    # the loggers of all modules exist once the command line interface is imported
-    import qq_lib.qq  # noqa: F401
+    # qq loads its modules lazily, so all of them are imported here to create their loggers
+    import qq_lib
+
+    for module in pkgutil.walk_packages(qq_lib.__path__, "qq_lib."):
+        importlib.import_module(module.name)
 
     loggers = [
         logging.getLogger(name)

@@ -18,10 +18,10 @@ It provides:
   exposing normalized metadata to the rest of qq.
 """
 
-from .job import PBSJob
-from .node import PBSNode
-from .pbs import PBS
-from .queue import PBSQueue
+lazy from .job import PBSJob
+lazy from .node import PBSNode
+lazy from .pbs import PBS
+lazy from .queue import PBSQueue
 
 __all__ = [
     "PBS",

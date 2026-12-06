@@ -3,12 +3,12 @@
 
 from typing import TYPE_CHECKING
 
-from qq_lib.archive.archiver import Archiver
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
 from qq_lib.core.navigator import Navigator
-from qq_lib.properties.states import RealState
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.states import RealState
 
 if TYPE_CHECKING:
     from pathlib import Path

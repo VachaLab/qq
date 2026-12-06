@@ -5,15 +5,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
 from qq_lib.core.click_format import QQOperatorCommand
-from qq_lib.core.command_runner import CommandRunner
 from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
-from qq_lib.core.error_handlers import handle_general_qq_error
 from qq_lib.core.logger import get_logger
-from qq_lib.info.presenter import Presenter
+lazy from qq_lib.core.command_runner import CommandRunner
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.error_handlers import handle_general_qq_error
+lazy from qq_lib.info.presenter import Presenter
 
 if TYPE_CHECKING:
     from qq_lib.info.informer import Informer

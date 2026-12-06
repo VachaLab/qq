@@ -2,17 +2,17 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import sys
 from typing import NoReturn
+lazy import sys
 
 import click
 
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.cd.cder import Cder
 from qq_lib.core.click_format import GNUHelpColorsCommand
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.cd.cder import Cder
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
 
 logger = get_logger(__name__)
 

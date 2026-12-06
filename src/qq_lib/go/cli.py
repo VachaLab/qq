@@ -5,25 +5,24 @@ from pathlib import Path
 from typing import NoReturn
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
 from qq_lib.core.click_format import QQOperatorCommand
-from qq_lib.core.command_runner import CommandRunner
 from qq_lib.core.config import CFG
-from qq_lib.core.error import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.command_runner import CommandRunner
+lazy from qq_lib.core.error import (
     QQError,
     QQNotSuitableError,
 )
-from qq_lib.core.error_handlers import (
+lazy from qq_lib.core.error_handlers import (
     handle_general_qq_error,
     handle_not_suitable_error,
 )
-from qq_lib.core.logger import get_logger
-from qq_lib.go.goer import Goer
+lazy from qq_lib.go.goer import Goer
 lazy from qq_lib.info.informer import Informer
 
 logger = get_logger(__name__)
-console = Console()
 
 
 @click.command(
@@ -114,7 +113,7 @@ def _go_to_job(informer: Informer) -> None:
         QQError: If the navigation fails.
     """
     goer = Goer.from_informer(informer)
-    goer.print_info(console)
+    goer.print_info(Console())
 
     # make sure that the job is not in a state without a working directory
     goer.ensure_suitable()

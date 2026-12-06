@@ -14,7 +14,7 @@ generic Slurm backend with all IT4I-specific behavior:
   and work-directory selection logic.
 """
 
-from .slurm import SlurmIT4I
+lazy from .slurm import SlurmIT4I
 
 __all__ = [
     "SlurmIT4I",

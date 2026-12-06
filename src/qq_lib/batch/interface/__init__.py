@@ -21,10 +21,10 @@ multiple batch systems through a unified API. It provides:
 - `AnyBatchClass`: a type alias for batch system implementations.
 """
 
-from .interface import AnyBatchClass, BatchInterface
-from .job import BatchJobInterface
-from .node import BatchNodeInterface
-from .queue import BatchQueueInterface
+lazy from .interface import AnyBatchClass, BatchInterface
+lazy from .job import BatchJobInterface
+lazy from .node import BatchNodeInterface
+lazy from .queue import BatchQueueInterface
 
 __all__ = [
     "AnyBatchClass",

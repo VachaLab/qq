@@ -1,18 +1,18 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-import shutil
-import socket
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import re
+lazy import shutil
+lazy import socket
+lazy from pathlib import Path
 
-from qq_lib.core.common import is_printf_pattern, printf_to_regex, relocate_by_name
-from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.core.retryer import Retryer
-from qq_lib.properties.path_pattern import expand_relocated
+lazy from qq_lib.core.common import is_printf_pattern, printf_to_regex, relocate_by_name
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.core.retryer import Retryer
+lazy from qq_lib.properties.path_pattern import expand_relocated
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

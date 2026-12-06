@@ -1,24 +1,28 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-from dataclasses import fields
 from typing import TYPE_CHECKING
+lazy from dataclasses import fields
 
-from qq_lib.batch.interface import AnyBatchClass, BatchInterface
-from qq_lib.core.common import is_printf_pattern, split_string_list, translate_server
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.loop import LoopInfo
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.resubmit_host import ResubmitHost
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.batch.interface import AnyBatchClass, BatchInterface
+lazy from qq_lib.core.common import (
+    is_printf_pattern,
+    split_string_list,
+    translate_server,
+)
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.loop import LoopInfo
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resubmit_host import ResubmitHost
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
-from .parser import Parser
-from .submitter import Submitter
+lazy from .parser import Parser
+lazy from .submitter import Submitter
 
 if TYPE_CHECKING:
     from pathlib import Path

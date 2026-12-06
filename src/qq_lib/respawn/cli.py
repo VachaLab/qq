@@ -1,30 +1,29 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
+lazy import sys
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
 from qq_lib.core.click_format import QQOperatorCommand
-from qq_lib.core.command_runner import CommandRunner
-from qq_lib.core.common import choice_prompt
 from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError, QQNotSuitableError
-from qq_lib.core.error_handlers import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.command_runner import CommandRunner
+lazy from qq_lib.core.common import choice_prompt
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.core.error_handlers import (
     handle_general_qq_error,
     handle_not_suitable_error,
 )
-from qq_lib.core.logger import get_logger
-from qq_lib.respawn.respawner import Respawner
+lazy from qq_lib.respawn.respawner import Respawner
 
 if TYPE_CHECKING:
     from qq_lib.info import Informer
 
 logger = get_logger(__name__)
-console = Console()
 
 
 @click.command(
@@ -126,7 +125,7 @@ def _respawn_job(
         QQError: If the job cannot be respawned.
     """
     respawner = Respawner.from_informer(informer)
-    respawner.print_info(console)
+    respawner.print_info(Console())
 
     # make sure that the job can actually be respawned
     respawner.ensure_suitable()

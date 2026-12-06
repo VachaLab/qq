@@ -10,14 +10,14 @@ determining job destination, checking whether the current process is already in
 the working directory, and inspecting job state in the context of directory navigation.
 """
 
-import socket
-from pathlib import Path
 from typing import TYPE_CHECKING, Self
+lazy import socket
+lazy from pathlib import Path
 
-from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.states import RealState
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.states import RealState
 
 from .operator import Operator
 

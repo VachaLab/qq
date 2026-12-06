@@ -1,31 +1,31 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import getpass
-import os
 import re
-import socket
-from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import getpass
+lazy import os
+lazy import socket
+lazy from datetime import datetime
+lazy from pathlib import Path
 
-import qq_lib
-from qq_lib.core.common import (
+from qq_lib.core.logger import get_logger
+lazy import qq_lib
+lazy from qq_lib.core.common import (
     construct_info_file_path,
     construct_loop_job_name,
     get_info_file,
     hhmmss_to_duration,
 )
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.info.informer import Informer
-from qq_lib.properties.info import Info
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.path_pattern import PathPattern
-from qq_lib.properties.states import NaiveState
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.info.informer import Informer
+lazy from qq_lib.properties.info import Info
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.path_pattern import PathPattern
+lazy from qq_lib.properties.states import NaiveState
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface import AnyBatchClass

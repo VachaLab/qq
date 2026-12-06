@@ -1,13 +1,13 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import shutil
-import socket
 from dataclasses import dataclass, field
 from typing import Any
+lazy import shutil
+lazy import socket
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
 
 
 @dataclass(frozen=True)

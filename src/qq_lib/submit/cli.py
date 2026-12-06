@@ -1,14 +1,14 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import sys
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, NoReturn
+lazy import sys
+lazy from concurrent.futures import ThreadPoolExecutor
+lazy from pathlib import Path
 
 import click
-from click.shell_completion import CompletionItem
 from click_option_group import optgroup
+lazy from click.shell_completion import CompletionItem
 
 from qq_lib.core.click_format import GNUHelpColorsCommand
 from qq_lib.core.common import (
@@ -18,10 +18,10 @@ from qq_lib.core.common import (
     get_runtime_files,
 )
 from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.submit.factory import SubmitterFactory
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.submit.factory import SubmitterFactory
 
 logger = get_logger(__name__)
 

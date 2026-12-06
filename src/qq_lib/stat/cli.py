@@ -2,19 +2,19 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import sys
 from typing import NoReturn
+lazy import sys
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
-from qq_lib.batch.interface import BatchInterface
 from qq_lib.core.click_format import GNUHelpColorsCommand
-from qq_lib.core.common import delayed_spinner, translate_server
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.jobs.presenter import JobsPresenter
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.core.common import delayed_spinner, translate_server
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.jobs.presenter import JobsPresenter
 
 logger = get_logger(__name__)
 

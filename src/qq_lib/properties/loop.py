@@ -10,18 +10,18 @@ naming format, and the current cycle as inferred from existing archived
 files.
 """
 
-import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Self
+lazy import re
+lazy from pathlib import Path
 
-from qq_lib.archive.archiver import Archiver
-from qq_lib.core.common import is_printf_pattern, printf_to_regex
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.core.common import is_printf_pattern, printf_to_regex
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
 logger = get_logger(__name__)
 

@@ -4,6 +4,7 @@
 - Glob patterns in `--include`, `--exclude`, and `--ignore` are now expanded every time they are used instead of once at submission.
 - Jobs can now be given a custom name at submission using `-n`/`--name` or the `name` qq directive.
 - Scratch root on Karolina and LUMI is now configurable.
+- qq commands start slightly faster.
 
 ### Bug fixes
 

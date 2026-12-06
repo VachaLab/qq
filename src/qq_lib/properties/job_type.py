@@ -11,7 +11,7 @@ This module defines `JobType`, an enum distinguishing between standard
 from enum import Enum
 from typing import Self
 
-from qq_lib.core.error import QQError
+lazy from qq_lib.core.error import QQError
 
 
 class JobType(Enum):

@@ -15,7 +15,7 @@ queue-resource conventions.
   and file/directory operations on LUMI's fully shared storage.
 """
 
-from .slurm import SlurmLumi
+lazy from .slurm import SlurmLumi
 
 __all__ = [
     "SlurmLumi",

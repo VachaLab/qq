@@ -2,24 +2,24 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import getpass
-import sys
 from typing import TYPE_CHECKING, NoReturn
+lazy import getpass
+lazy import sys
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.core.common import delayed_spinner, translate_server
-from qq_lib.core.config import CFG
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.core.common import delayed_spinner, translate_server
+lazy from qq_lib.core.config import CFG
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface.queue import BatchQueueInterface
 from qq_lib.core.click_format import GNUHelpColorsCommand
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.error import QQError
 
-from .presenter import QueuesPresenter
+lazy from .presenter import QueuesPresenter
 
 logger = get_logger(__name__)
 

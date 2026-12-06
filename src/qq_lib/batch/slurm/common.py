@@ -1,15 +1,15 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-from dataclasses import fields
+lazy import re
+lazy from dataclasses import fields
 
-from qq_lib.core.common import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.common import (
     dhhmmss_to_duration,
     format_duration,
 )
-from qq_lib.core.logger import get_logger
-from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resources import Resources
 
 logger = get_logger(__name__)
 

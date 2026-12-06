@@ -2,26 +2,26 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import os
-import shlex
-import shutil
-import socket
-import subprocess
-from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
+lazy import os
+lazy import shlex
+lazy import shutil
+lazy import socket
+lazy import subprocess
+lazy from functools import partial
+lazy from pathlib import Path
 
 from qq_lib.batch.interface import BatchInterface
-from qq_lib.batch.pbs.common import parse_multi_pbs_dump_to_dictionaries
 from qq_lib.batch.pbs.node import PBSNode
 from qq_lib.batch.pbs.queue import PBSQueue
-from qq_lib.core.common import equals_normalized, run_with_timeout
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.resources import Resources
+lazy from qq_lib.batch.pbs.common import parse_multi_pbs_dump_to_dictionaries
+lazy from qq_lib.core.common import equals_normalized, run_with_timeout
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.resources import Resources
 
 from .job import PBSJob
 

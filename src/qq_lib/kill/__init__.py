@@ -11,7 +11,7 @@ It also updates and locks the qq info file when appropriate, ensuring that kille
 are consistently recorded.
 """
 
-from .killer import Killer
+lazy from .killer import Killer
 
 __all__ = [
     "Killer",

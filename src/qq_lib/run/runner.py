@@ -1,44 +1,44 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import os
-import shutil
-import signal
-import socket
-import subprocess
-import sys
-from datetime import datetime
-from pathlib import Path
-from time import sleep
 from typing import TYPE_CHECKING, NoReturn
+lazy import os
+lazy import shutil
+lazy import signal
+lazy import socket
+lazy import subprocess
+lazy import sys
+lazy from datetime import datetime
+lazy from pathlib import Path
+lazy from time import sleep
 
-from packaging.version import InvalidVersion, Version
+lazy from packaging.version import InvalidVersion, Version
 
-import qq_lib
-from qq_lib.archive.archiver import Archiver
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.core.common import (
+from qq_lib.core.logger import get_logger
+lazy import qq_lib
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.core.common import (
     construct_loop_job_name,
     relocate_by_name,
     relocate_by_relative_path,
 )
-from qq_lib.core.config import CFG
-from qq_lib.core.error import (
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import (
     QQError,
     QQJobMismatchError,
     QQRunCommunicationError,
     QQRunFatalError,
     terminate,
 )
-from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.core.retryer import Retryer
-from qq_lib.info.informer import Informer
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.path_pattern import expand_relocated
-from qq_lib.properties.states import NaiveState
-from qq_lib.resubmit.resubmitter import Resubmitter
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.core.retryer import Retryer
+lazy from qq_lib.info.informer import Informer
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.path_pattern import expand_relocated
+lazy from qq_lib.properties.states import NaiveState
+lazy from qq_lib.resubmit.resubmitter import Resubmitter
 
 if TYPE_CHECKING:
     from types import FrameType

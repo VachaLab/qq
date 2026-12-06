@@ -10,11 +10,11 @@ logged with timing information, and the final exception is re-raised with
 context when retries are exhausted.
 """
 
-from time import sleep
 from typing import TYPE_CHECKING, Any
+lazy from time import sleep
 
-from .error import QQError
 from .logger import get_logger
+lazy from .error import QQError
 
 if TYPE_CHECKING:
     from collections.abc import Callable

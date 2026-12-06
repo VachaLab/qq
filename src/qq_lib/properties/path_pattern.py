@@ -1,14 +1,14 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import os
-import shlex
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Self
+lazy import os
+lazy import shlex
+lazy from pathlib import Path, PurePosixPath
 
-from qq_lib.core.common import relocate_by_name
-from qq_lib.core.error import QQError
+lazy from qq_lib.core.common import relocate_by_name
+lazy from qq_lib.core.error import QQError
 
 if TYPE_CHECKING:
     from collections.abc import Callable

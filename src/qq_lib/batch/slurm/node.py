@@ -1,20 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import subprocess
 from typing import Self
+lazy import subprocess
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.node import BatchNodeInterface
-from qq_lib.batch.slurm.common import parse_slurm_dump_to_dictionary
-from qq_lib.core.common import load_yaml_dumper
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.size import Size
+lazy from qq_lib.batch.slurm.common import parse_slurm_dump_to_dictionary
+lazy from qq_lib.core.common import load_yaml_dumper
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.size import Size
 
 logger = get_logger(__name__)
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class SlurmNode(BatchNodeInterface):
@@ -164,7 +163,10 @@ class SlurmNode(BatchNodeInterface):
 
     def to_yaml(self) -> str:
         return yaml.dump(
-            self._info, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._info,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def _get_int_resource(self, res: str) -> int | None:

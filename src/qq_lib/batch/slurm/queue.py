@@ -1,19 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import subprocess
 from typing import TYPE_CHECKING, ClassVar, Self
+lazy import subprocess
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.queue import BatchQueueInterface
-from qq_lib.batch.slurm.common import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.batch.slurm.common import (
     default_resources_from_dict,
     parse_slurm_dump_to_dictionary,
 )
-from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
+lazy from qq_lib.core.error import QQError
 
 if TYPE_CHECKING:
     from datetime import timedelta
@@ -21,8 +21,6 @@ if TYPE_CHECKING:
     from qq_lib.properties.resources import Resources
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class UserGroups:
@@ -277,7 +275,10 @@ class SlurmQueue(BatchQueueInterface):
 
     def to_yaml(self) -> str:
         return yaml.dump(
-            self._info, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._info,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def get_default_resources(self) -> Resources:

@@ -16,32 +16,29 @@ implemented in `Informer` and related components.
 """
 
 from dataclasses import dataclass, field, fields
-from datetime import datetime
-from pathlib import Path
 from typing import Self
+lazy from datetime import datetime
+lazy from pathlib import Path
 
-import yaml
+lazy import yaml
 
-from qq_lib.batch.interface import AnyBatchClass, BatchInterface
-from qq_lib.core.common import load_yaml_dumper, load_yaml_loader
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.path_pattern import PathPattern
-from qq_lib.properties.resubmit_host import ResubmitHost
-from qq_lib.properties.transfer_mode import Success, TransferMode
+lazy from qq_lib.batch.interface import AnyBatchClass, BatchInterface
+lazy from qq_lib.core.common import load_yaml_dumper, load_yaml_loader
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.path_pattern import PathPattern
+lazy from qq_lib.properties.resubmit_host import ResubmitHost
+lazy from qq_lib.properties.transfer_mode import Success, TransferMode
 
-from .job_type import JobType
-from .loop import LoopInfo
-from .resources import Resources
-from .states import NaiveState
+lazy from .job_type import JobType
+lazy from .loop import LoopInfo
+lazy from .resources import Resources
+lazy from .states import NaiveState
 
 logger = get_logger(__name__)
-
-SafeLoader: type[yaml.SafeLoader] = load_yaml_loader()
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 @dataclass
@@ -194,7 +191,7 @@ class Info:
                 BatchSystem = BatchInterface.from_env_var_or_guess()
                 data: dict[str, object] = yaml.load(
                     BatchSystem.read_remote_file(host, file),
-                    Loader=SafeLoader,
+                    Loader=load_yaml_loader(),
                 )
             else:
                 # local file
@@ -202,7 +199,9 @@ class Info:
 
                 try:
                     with file.open("r") as input:
-                        data: dict[str, object] = yaml.load(input, Loader=SafeLoader)
+                        data: dict[str, object] = yaml.load(
+                            input, Loader=load_yaml_loader()
+                        )
                 except FileNotFoundError:
                     raise QQError(f"qq info file '{file}' does not exist")
                 except PermissionError:
@@ -260,7 +259,10 @@ class Info:
             YAML representation of the Info object.
         """
         return yaml.dump(
-            self._to_dict(), default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._to_dict(),
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def _to_dict(self) -> dict[str, object]:

@@ -11,7 +11,7 @@ safely deleting a job's remote working directory once it is no longer needed.
 guards against accidental deletion of the job's input directory.
 """
 
-from .wiper import Wiper
+lazy from .wiper import Wiper
 
 __all__ = [
     "Wiper",

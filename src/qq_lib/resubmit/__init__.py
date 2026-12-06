@@ -9,7 +9,7 @@ and continuous jobs by resolving candidate hosts and attempting submission
 on each in order until one succeeds.
 """
 
-from .resubmitter import Resubmitter
+lazy from .resubmitter import Resubmitter
 
 __all__ = [
     "Resubmitter",
