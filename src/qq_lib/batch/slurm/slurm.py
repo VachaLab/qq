@@ -28,7 +28,10 @@ from .node import SlurmNode
 from .queue import SlurmQueue
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
+
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__)
 
@@ -368,6 +371,12 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
     @classmethod
     def list_remote_dir(cls, host: str, directory: Path) -> list[Path]:
         return PBS.list_remote_dir(host, directory)
+
+    @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        return PBS.expand_patterns(host, patterns)
 
     @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:

@@ -5,7 +5,7 @@ import getpass
 import os
 import shutil
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from qq_lib.batch.interface import BatchInterface
 from qq_lib.batch.slurm import Slurm
@@ -16,6 +16,11 @@ from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
 from qq_lib.properties.resources import Resources
 from qq_lib.properties.resubmit_host import ResubmitHost, WorkHost
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__)
 
@@ -120,6 +125,14 @@ class SlurmIT4I(Slurm):
             return list(directory.iterdir())
         except Exception as e:
             raise QQError(f"Could not list a directory '{directory}': {e}") from e
+
+    @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        # files are always on shared storage
+        _ = host
+        return cls._expand_patterns_locally(list(patterns))
 
     @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:

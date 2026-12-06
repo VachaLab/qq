@@ -12,6 +12,7 @@ import socket
 import pytest
 
 from qq_lib.batch.slurm import Slurm
+from qq_lib.properties.path_pattern import PathPattern
 
 HOST = "cn1.qqsim"
 
@@ -75,3 +76,14 @@ def test_synchronization(tmp_path, work, sync, selection, copied):
     sync(work, destination, HOST, None, [work / s for s in selection])
 
     assert {str(p.relative_to(destination)) for p in destination.rglob("*")} == copied
+
+
+def test_patterns(sim, storage, work):
+    patterns = [PathPattern.from_str(p, work) for p in ("*.txt", "missing.dat")]
+
+    assert Slurm.expand_patterns(HOST, patterns) == [
+        work / "a.txt",
+        work / "b.txt",
+        work / "missing.dat",
+    ]
+    assert bool(sim.calls("ssh")) is (storage == "remote")

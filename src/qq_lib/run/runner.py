@@ -125,6 +125,10 @@ class Runner:
         self._input_dir = Path(self._informer.info.input_dir)
         logger.debug(f"Input directory: {self._input_dir}.")
 
+        # files explicitly included via the `include` submission option
+        # that were actually copied to the working directory (see `_set_up_scratch_dir`)
+        self._included_files: list[Path] = []
+
         # should the scratch directory be used?
         self._use_scratch = self._informer.uses_scratch()
         logger.debug(f"Use scratch: {self._use_scratch}.")
@@ -137,7 +141,6 @@ class Runner:
                 input_machine=self._informer.info.input_machine,
                 input_dir=self._informer.info.input_dir,
                 batch_system=self._batch_system,
-                included_files=self._informer.info.included_files,
                 excluded_files=self._informer.info.excluded_files,
                 ignored_files=self._informer.info.ignored_files,
                 runtime_files=[
@@ -415,15 +418,31 @@ class Runner:
 
         # copy explicitly included files to the working directory
         # this will copy files that were specified with the --include option, even if they are also in the list of excluded files
-        logger.debug(
-            f"Files explicitly requested to be copied to the working directory: {self._informer.info.included_files}."
-        )
-        Retryer(
-            self._copy_files,
+        included: list[Path] = Retryer(
+            self._batch_system.expand_patterns,
+            self._informer.info.input_machine,
             self._informer.info.included_files,
             max_tries=CFG.runner.retry_tries,
             wait_seconds=CFG.runner.retry_wait,
         ).run()
+        logger.debug(
+            f"Files explicitly requested to be copied to the working directory: {included}."
+        )
+        Retryer(
+            self._copy_files,
+            included,
+            max_tries=CFG.runner.retry_tries,
+            wait_seconds=CFG.runner.retry_wait,
+        ).run()
+
+        # Unlike all other patterns, the patterns of included files are NOT expanded again
+        # when they are used later (when archiving and when copying files back to the input directory).
+        # Included files are copied to the root of the working directory and they must not be
+        # archived or copied back. However, expanding the patterns again could match a file that
+        # appeared in its source directory while the job was running. Such a file was never copied
+        # to the working directory, but a file with the same name created by the job would then not
+        # be archived or copied back. We therefore keep the list of files that were actually copied.
+        self._included_files = included
 
     def _delete_work_dir(self) -> None:
         """
@@ -797,7 +816,7 @@ class Runner:
         # note that if the .init file created in the previous block of code
         # is in a list of ignored files, it will not be included in the archive
         # thus, its creation is pointless
-        self._archiver.to_archive(self._work_dir)
+        self._archiver.to_archive(self._work_dir, self._included_files)
 
     def _copy_files(self, files: list[Path]):
         """
@@ -829,9 +848,17 @@ class Runner:
 
         qq_out = (info.input_dir / info.job_name).with_suffix(CFG.suffixes.qq_out)
 
+        # the patterns are expanded in the input directory right before the files are copied
+        excluded_and_ignored: list[Path] = Retryer(
+            self._batch_system.expand_patterns,
+            info.input_machine,
+            [*info.excluded_files, *info.ignored_files],
+            max_tries=CFG.runner.retry_tries,
+            wait_seconds=CFG.runner.retry_wait,
+        ).run()
+
         excluded = [
-            *info.excluded_files,
-            *info.ignored_files,
+            *excluded_and_ignored,
             self._info_file,
             qq_out,
         ]
@@ -849,21 +876,35 @@ class Runner:
         archive if the job is a loop job. Duplicates are removed,
         preserving the order of first occurrence.
 
+        The patterns of ignored files are expanded in the working directory
+        at the moment of the call, so they also match files created by the job.
+
         Returns:
             Paths that should not be copied to the input directory.
         """
         info = self._informer.info
 
-        # explicitly included files are copied to the root of the working directory,
-        # ignored files and the archive keep their location relative to the input directory
-        kept_in_place = [*info.ignored_files]
-        if self._archiver:
-            kept_in_place.append(self._archiver.archive)
+        # ignored files keep their location relative to the input directory
+        # the working directory is always available from the current machine
+        ignored: list[Path] = Retryer(
+            self._batch_system.expand_patterns,
+            None,
+            [p.relocate(info.input_dir, self._work_dir) for p in info.ignored_files],
+            max_tries=CFG.runner.retry_tries,
+            wait_seconds=CFG.runner.retry_wait,
+        ).run()
 
-        excluded = [
-            *relocate_by_name(info.included_files, self._work_dir),
-            *relocate_by_relative_path(kept_in_place, info.input_dir, self._work_dir),
-        ]
+        # explicitly included files were copied to the root of the working directory
+        # we use the files that were actually copied, not the patterns (see `_set_up_scratch_dir`)
+        excluded = [*ignored, *relocate_by_name(self._included_files, self._work_dir)]
+
+        # the archive keeps its location relative to the input directory
+        if self._archiver:
+            excluded.extend(
+                relocate_by_relative_path(
+                    [self._archiver.archive], info.input_dir, self._work_dir
+                )
+            )
 
         return list(dict.fromkeys(excluded))
 

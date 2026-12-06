@@ -13,6 +13,7 @@ from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.batch.slurmlumi import SlurmLumi
 from qq_lib.core.config import CFG
 from qq_lib.core.error import QQError
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.resubmit_host import WorkHost
 
 USER = getpass.getuser()
@@ -244,3 +245,17 @@ def test_navigation_stays_on_the_current_machine(tmp_path, qq_log):
 def test_batch_system_is_recognized(expected):
     assert BatchInterface.guess() is expected
     assert not Slurm.is_available()
+
+
+@pytest.mark.parametrize("batch_system", [SlurmIT4I, SlurmLumi])
+def test_patterns_are_expanded_directly(sim, files, batch_system):
+    patterns = [PathPattern.from_str(p, files) for p in ("*.txt", "**/c.txt", "x.dat")]
+
+    # the host is unreachable, the patterns are still expanded
+    assert batch_system.expand_patterns(HOST, patterns) == [
+        files / "a.txt",
+        files / "b.txt",
+        files / "sub" / "c.txt",
+        files / "x.dat",
+    ]
+    assert not sim.calls("ssh")

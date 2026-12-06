@@ -26,7 +26,9 @@ from qq_lib.properties.resources import Resources
 from .job import PBSJob
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
+
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__)
 
@@ -401,6 +403,29 @@ class PBS(BatchInterface[PBSJob, PBSQueue, PBSNode]):
         # otherwise we fall back to the default implementation
         logger.debug(f"Listing a directory '{directory}' on '{host}'.")
         return super().list_remote_dir(host, directory)
+
+    @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        patterns = list(patterns)
+        if (
+            host is not None
+            and host != socket.getfqdn()
+            and cls._using_shared_storage()
+            # the patterns can be expanded locally only if they point to directories visible here,
+            # otherwise the expansion would silently match nothing
+            and all(p.base_dir().is_dir() for p in patterns if p.is_glob())
+        ):
+            logger.debug(f"Expanding patterns {patterns} on shared storage.")
+            try:
+                return cls._expand_patterns_locally(patterns)
+            except QQError as e:
+                # unlike other operations on shared storage, a failed expansion does not
+                # disable shared storage, since the patterns may point anywhere
+                logger.debug(f"{e}. Falling back to expanding on '{host}'.")
+
+        return super().expand_patterns(host, patterns)
 
     @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:

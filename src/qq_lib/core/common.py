@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import readchar
 from rich.console import Console
@@ -36,9 +36,6 @@ if TYPE_CHECKING:
     import yaml
 
 logger = get_logger(__name__)
-
-
-_GLOB_MAGIC: Final[tuple[str, ...]] = ("*", "?", "[")
 
 
 @lru_cache(maxsize=1)
@@ -840,61 +837,6 @@ def default_resubmit_from_hosts() -> str:
     # if no batch system is available
     except QQError:
         return "??? (no batch system detected)"
-
-
-def expand_paths(patterns: Iterable[str], directory: Path) -> list[Path]:
-    """
-    Convert paths to absolute paths, expanding glob patterns along the way.
-
-    Args:
-        patterns: Paths or glob patterns, relative or absolute.
-        directory: Directory to resolve relative patterns against.
-
-    Returns:
-        Absolute paths, with glob patterns expanded.
-
-    Raises:
-        QQError: If a pattern cannot be expanded.
-    """
-    expanded: list[Path] = []
-    for pattern in patterns:
-        expanded.extend(expand_pattern(pattern, directory))
-
-    return list(dict.fromkeys(expanded))
-
-
-def expand_pattern(pattern: str, directory: Path) -> list[Path]:
-    """
-    Expand a single path or glob pattern into absolute paths.
-
-    Args:
-        pattern: Path or glob pattern, relative or absolute.
-        directory: Directory to resolve a relative pattern against.
-
-    Returns:
-        Absolute paths matching the pattern, sorted. A pattern
-        without glob metacharacters yields exactly one path.
-
-    Raises:
-        QQError: If the pattern is not a valid glob pattern or the file system
-        could not be searched.
-    """
-    path = Path(pattern)
-
-    if not any(char in pattern for char in _GLOB_MAGIC):
-        return [path if path.is_absolute() else directory / path]
-
-    if path.is_absolute():
-        anchor = Path(path.anchor)
-        relative = path.relative_to(path.anchor)
-    else:
-        anchor = directory
-        relative = path
-
-    try:
-        return sorted(anchor.glob(str(relative)))
-    except Exception as e:
-        raise QQError(f"Could not expand pattern '{pattern}': {e}") from e
 
 
 def relocate_by_name(files: Iterable[Path], directory: Path) -> list[Path]:

@@ -89,6 +89,7 @@ class Resubmitter(Operator):
             job_type=informer.info.job_type,
             resources=informer.info.resources,
             loop_info=informer.info.loop_info,
+            # patterns are passed on unexpanded, so they are expanded again by the new job
             exclude=[str(x) for x in informer.info.excluded_files],
             include=[str(x) for x in informer.info.included_files],
             ignore=[str(x) for x in informer.info.ignored_files],

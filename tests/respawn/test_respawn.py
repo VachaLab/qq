@@ -13,6 +13,7 @@ from qqjob import (
 )
 
 from qq_lib.core.config import CFG
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.states import NaiveState
 
 # fails the first time it runs and succeeds afterwards
@@ -308,3 +309,18 @@ def test_loop_job_with_a_custom_name_continues_with_the_next_cycle(sim, qq, job_
     # the runtime files of cycle 1 are archived like after a normal cycle
     assert "storage/job0001.qqinfo" in files(job_dir)
     assert not [name for name in files(job_dir) if name.startswith("equil+0001")]
+
+
+def test_respawned_job_expands_the_patterns_again(sim, qq, job_dir):
+    write_script(job_dir, "ls > listing.txt\nexit 1", "queue cpu", "exclude *.trr")
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+    (job_dir / "created_later.trr").write_text("")
+    write_script(job_dir, "ls > listing.txt", "queue cpu", "exclude *.trr")
+
+    result = qq("respawn", cwd=job_dir)
+    sim.wait_until_idle()
+
+    assert result.exit_code == 0
+    assert info(job_dir).info.excluded_files == [PathPattern(f"{job_dir}/*.trr")]
+    assert "created_later.trr" not in (job_dir / "listing.txt").read_text().split()

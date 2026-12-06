@@ -13,7 +13,6 @@ import qq_lib
 from qq_lib.core.common import (
     construct_info_file_path,
     construct_loop_job_name,
-    expand_paths,
     get_info_file,
     hhmmss_to_duration,
 )
@@ -24,6 +23,7 @@ from qq_lib.core.logical_paths import logical_resolve
 from qq_lib.info.informer import Informer
 from qq_lib.properties.info import Info
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.states import NaiveState
 from qq_lib.properties.transfer_mode import TransferMode
 
@@ -126,9 +126,11 @@ class Submitter:
         self._job_name = self._construct_job_name()
         self._info_file = construct_info_file_path(self._input_dir, self._job_name)
         self._resources = resources
-        self._exclude = expand_paths(exclude or [], self._input_dir)
-        self._include = expand_paths(include or [], self._input_dir)
-        self._ignore = expand_paths(ignore or [], self._input_dir)
+        # patterns are not expanded at submission but whenever they are used,
+        # so that they match the files existing at that moment
+        self._exclude = Submitter._to_patterns(exclude, self._input_dir)
+        self._include = Submitter._to_patterns(include, self._input_dir)
+        self._ignore = Submitter._to_patterns(ignore, self._input_dir)
         self._depend = depend or []
         self._transfer_mode = transfer_mode or TransferMode.multi_from_str(
             CFG.transfer_files_options.default_transfer_mode
@@ -360,16 +362,16 @@ class Submitter:
         """Get loop job information."""
         return self._loop_info
 
-    def get_exclude(self) -> list[Path]:
-        """Get a list of excluded files."""
+    def get_exclude(self) -> list[PathPattern]:
+        """Get a list of patterns matching excluded files."""
         return self._exclude
 
-    def get_include(self) -> list[Path]:
-        """Get a list of included files."""
+    def get_include(self) -> list[PathPattern]:
+        """Get a list of patterns matching included files."""
         return self._include
 
-    def get_ignore(self) -> list[Path]:
-        """Get a list of ignored files."""
+    def get_ignore(self) -> list[PathPattern]:
+        """Get a list of patterns matching ignored files."""
         return self._ignore
 
     def get_depend(self) -> list[Depend]:
@@ -522,6 +524,25 @@ class Submitter:
             The custom job name if provided, otherwise the name of the script.
         """
         return self._name or self._script_name
+
+    @staticmethod
+    def _to_patterns(paths: list[str] | None, input_dir: Path) -> list[PathPattern]:
+        """
+        Convert paths or glob patterns provided by the user into absolute patterns.
+
+        Args:
+            paths: Paths or glob patterns, relative to the input directory or absolute.
+            input_dir: The input directory of the job.
+
+        Returns:
+            Absolute patterns without duplicates.
+
+        Raises:
+            QQError: If any of the patterns is invalid.
+        """
+        return list(
+            dict.fromkeys(PathPattern.from_str(p, input_dir) for p in paths or [])
+        )
 
     @staticmethod
     def _check_name(name: str | None) -> str | None:

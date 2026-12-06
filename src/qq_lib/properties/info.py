@@ -29,6 +29,7 @@ from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
 from qq_lib.properties.depend import Depend
 from qq_lib.properties.interpreter import Interpreter
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.resubmit_host import ResubmitHost
 from qq_lib.properties.transfer_mode import Success, TransferMode
 
@@ -98,14 +99,17 @@ class Info:
     # Resources allocated to the job
     resources: Resources
 
-    # List of files and directories to not copy to the working directory.
-    excluded_files: list[Path] = field(default_factory=list)
+    # Files and directories to not copy to the working directory.
+    # Stored as patterns which are expanded whenever they are used.
+    excluded_files: list[PathPattern] = field(default_factory=list)
 
-    # List of files and directories to explicitly copy to the working directory.
-    included_files: list[Path] = field(default_factory=list)
+    # Files and directories to explicitly copy to the working directory.
+    # Stored as patterns which are expanded whenever they are used.
+    included_files: list[PathPattern] = field(default_factory=list)
 
-    # List of files and directories to ignore completely.
-    ignored_files: list[Path] = field(default_factory=list)
+    # Files and directories to ignore completely.
+    # Stored as patterns which are expanded whenever they are used.
+    ignored_files: list[PathPattern] = field(default_factory=list)
 
     # Mode of transferring files from the working directory to the input directory after job completion.
     transfer_mode: list[TransferMode] = field(default_factory=lambda: [Success()])
@@ -294,8 +298,8 @@ class Info:
                 or f.type == Path | None
             ):
                 result[f.name] = str(value)
-            # convert list of excluded/included files
-            elif f.type == list[Path]:
+            # convert lists of excluded/included/ignored files
+            elif f.type == list[PathPattern]:
                 result[f.name] = [str(x) for x in value]
             # convert transfer modes, resubmit hosts, and dependencies
             elif (
@@ -358,11 +362,11 @@ class Info:
             # convert paths (incl. optional paths)
             elif f.type == Path or f.type == Path | None:
                 init_kwargs[name] = Path(value)  # ty: ignore[invalid-argument-type]
-            # convert the list of excluded paths
-            elif f.type == list[Path] and isinstance(value, list):
-                init_kwargs[name] = [
-                    Path(v) if isinstance(v, str) else v for v in value
-                ]
+            # convert lists of excluded/included/ignored files
+            # info files written by qq older than v0.15 contain expanded absolute paths,
+            # which are loaded as patterns matching only themselves
+            elif f.type == list[PathPattern] and isinstance(value, list):
+                init_kwargs[name] = [PathPattern(str(v)) for v in value]
             # convert transfer modes
             elif f.type == list[TransferMode] and isinstance(value, list):
                 init_kwargs[name] = [TransferMode.from_str(x) for x in value]

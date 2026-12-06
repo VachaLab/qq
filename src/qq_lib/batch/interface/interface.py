@@ -16,6 +16,11 @@ from qq_lib.core.config import CFG
 from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.logical_paths import logical_resolve
+from qq_lib.properties.path_pattern import (
+    PathPattern,
+    build_expansion_script,
+    parse_expansion_output,
+)
 from qq_lib.properties.resubmit_host import InputHost, ResubmitHost
 
 from .job import BatchJobInterface
@@ -23,6 +28,8 @@ from .node import BatchNodeInterface
 from .queue import BatchQueueInterface
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from qq_lib.properties.depend import Depend
     from qq_lib.properties.resources import Resources
 
@@ -687,6 +694,137 @@ class BatchInterface[
             for line in result.stdout.splitlines()
             if line.strip()
         ]
+
+    @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        """
+        Expand path patterns into absolute paths of files and directories on the specified host.
+
+        Glob patterns are replaced by the paths they match. Paths without glob characters
+        are returned as they are, even if no such file or directory exists.
+
+        Patterns are always expanded by the same bash script (see `_expand_patterns_locally`
+        and `_expand_patterns_remotely`), no matter where it runs, so that they are matched
+        the same way everywhere. Subclasses may choose where the script runs
+        (e.g., locally for shared storage), but must not use a different way of matching.
+
+        The default implementation runs the script locally if `host` is None or the current host,
+        and over SSH otherwise.
+
+        Note that the timeout for the SSH connection is set to `CFG.timeouts.ssh` seconds.
+
+        Args:
+            host: The hostname of the machine on which the files are located,
+                or None if they are available from the current machine.
+            patterns: The patterns to expand.
+
+        Returns:
+            Logical absolute paths matching the patterns, without duplicates.
+            Paths matched by one pattern are sorted, the patterns keep their order.
+
+        Raises:
+            QQError: If the patterns could not be expanded.
+        """
+        patterns = list(patterns)
+        if host is None or host == socket.getfqdn():
+            return cls._expand_patterns_locally(patterns)
+
+        return cls._expand_patterns_remotely(host, patterns)
+
+    @classmethod
+    def _expand_patterns_locally(cls, patterns: list[PathPattern]) -> list[Path]:
+        """
+        Expand path patterns on the current machine.
+
+        Args:
+            patterns: The patterns to expand.
+
+        Returns:
+            Logical absolute paths matching the patterns, without duplicates.
+
+        Raises:
+            QQError: If the patterns could not be expanded.
+        """
+        logger.debug(f"Expanding patterns {patterns} locally.")
+        return cls._run_expansion_script(["bash", "-s"], patterns, "the current host")
+
+    @classmethod
+    def _expand_patterns_remotely(
+        cls, host: str, patterns: list[PathPattern]
+    ) -> list[Path]:
+        """
+        Expand path patterns on a remote host using SSH.
+
+        Args:
+            host: The hostname of the remote machine.
+            patterns: The patterns to expand.
+
+        Returns:
+            Logical absolute paths matching the patterns, without duplicates.
+
+        Raises:
+            QQError: If the patterns could not be expanded.
+        """
+        logger.debug(f"Expanding patterns {patterns} on '{host}'.")
+        return cls._run_expansion_script(
+            [
+                "ssh",
+                "-o PasswordAuthentication=no",
+                "-o GSSAPIAuthentication=yes",
+                "-o StrictHostKeyChecking=no",  # allow unknown hosts
+                f"-o ConnectTimeout={CFG.timeouts.ssh}",
+                host,
+                # the script is passed through the standard input,
+                # so it is not affected by the quoting rules of the user's login shell
+                "bash -s",
+            ],
+            patterns,
+            f"'{host}'",
+        )
+
+    @staticmethod
+    def _run_expansion_script(
+        command: list[str], patterns: list[PathPattern], where: str
+    ) -> list[Path]:
+        """
+        Run the pattern expansion script using the provided command.
+
+        Args:
+            command: Command that runs a bash script provided through the standard input.
+            patterns: The patterns to expand.
+            where: Description of the machine on which the script runs, used in error messages.
+
+        Returns:
+            Logical absolute paths matching the patterns, without duplicates.
+
+        Raises:
+            QQError: If the script could not be run or failed.
+        """
+        if not patterns:
+            return []
+
+        try:
+            result = subprocess.run(
+                command,
+                input=build_expansion_script(patterns).encode(),
+                capture_output=True,
+                check=False,
+            )
+        except Exception as e:
+            raise QQError(f"Could not expand paths on {where}: {e}") from e
+
+        if result.returncode != 0:
+            raise QQError(
+                f"Could not expand paths on {where}: {result.stderr.decode(errors='replace').strip()}"
+            )
+
+        return list(
+            dict.fromkeys(
+                logical_resolve(path) for path in parse_expansion_output(result.stdout)
+            )
+        )
 
     @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:

@@ -16,6 +16,7 @@ from qq_lib.core.error import QQError
 from qq_lib.properties.depend import Depend, DependType
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.resources import Resources
 from qq_lib.properties.resubmit_host import ExplicitHost, InputHost
 from qq_lib.properties.states import RealState
@@ -185,9 +186,9 @@ def test_settings_of_a_loop_job(job_dir, tmp_path):
     loop_info = submitter.get_loop_info()
     assert loop_info is not None
     assert (loop_info.start, loop_info.current, loop_info.end) == (3, 3, 5)
-    assert submitter.get_exclude() == [job_dir / "a.txt"]
-    assert submitter.get_ignore() == [job_dir / "b.txt"]
-    assert [p.resolve() for p in submitter.get_include()] == [tmp_path / "shared.txt"]
+    assert submitter.get_exclude() == [PathPattern(f"{job_dir}/a.txt")]
+    assert submitter.get_ignore() == [PathPattern(f"{job_dir}/b.txt")]
+    assert submitter.get_include() == [PathPattern(f"{tmp_path}/shared.txt")]
     assert submitter.get_depend() == [
         Depend(DependType.AFTER_SUCCESS, ["1.pbs1.qqsim"])
     ]

@@ -15,6 +15,7 @@ from qq_lib.core.config import CFG
 from qq_lib.properties.depend import Depend, DependType
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.size import Size
 from qq_lib.properties.states import NaiveState
 from qq_lib.properties.transfer_mode import Success
@@ -225,7 +226,7 @@ def test_numeric_file_names_in_directives_are_kept(sim, qq, job_dir):
 
     qq("submit", "-q", "cpu", "job.sh", cwd=job_dir)
 
-    assert info(job_dir).info.excluded_files == [job_dir / "007"]
+    assert info(job_dir).info.excluded_files == [PathPattern(f"{job_dir}/007")]
 
 
 @pytest.mark.parametrize(
@@ -415,7 +416,7 @@ def test_job_without_info_file_is_killed(sim, qq, job_dir):
     assert job.state == "F"
 
 
-def test_selections_are_expanded_at_submission(sim, qq, job_dir, tmp_path):
+def test_selections_are_stored_as_patterns(sim, qq, job_dir, tmp_path):
     write_script(job_dir, "", "queue cpu")
     for name in ("a.dat", "b.dat", "c.txt"):
         (job_dir / name).write_text("")
@@ -435,9 +436,9 @@ def test_selections_are_expanded_at_submission(sim, qq, job_dir, tmp_path):
     )
 
     job_info = info(job_dir).info
-    assert sorted(job_info.excluded_files) == [job_dir / "a.dat", job_dir / "b.dat"]
-    assert [p.resolve() for p in job_info.included_files] == [tmp_path / "shared.itp"]
-    assert job_info.ignored_files == [job_dir / "c.txt"]
+    assert job_info.excluded_files == [PathPattern(f"{job_dir}/*.dat")]
+    assert job_info.included_files == [PathPattern(f"{tmp_path}/shared.itp")]
+    assert job_info.ignored_files == [PathPattern(f"{job_dir}/c.txt")]
 
 
 @pytest.mark.parametrize("server", ["pbs2.qqsim", "second"])

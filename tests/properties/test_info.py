@@ -16,6 +16,7 @@ from qq_lib.core.error import QQError
 from qq_lib.properties.info import CFG, Info
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.resources import Resources
 from qq_lib.properties.resubmit_host import ExplicitHost, InputHost
 from qq_lib.properties.states import NaiveState
@@ -51,7 +52,7 @@ def sample_info(sample_resources):
         stdout_file="stdout.log",
         stderr_file="stderr.log",
         resources=sample_resources,
-        excluded_files=[Path("ignore.txt")],
+        excluded_files=[PathPattern("/shared/storage/ignore.txt")],
         work_dir=Path("/scratch/job_12345.fake.server.com"),
         account="fake-account",
         resubmit_from=[InputHost(), ExplicitHost("node01.fake.server.com")],
@@ -238,18 +239,18 @@ def test_from_dict_roundtrip(sample_info):
     assert reconstructed.work_dir == sample_info.work_dir
 
     # excluded files
-    assert reconstructed.excluded_files == [Path(p) for p in sample_info.excluded_files]
+    assert reconstructed.excluded_files == sample_info.excluded_files
 
 
 def test_from_dict_multiple_excluded_files(sample_info):
-    sample_info.excluded_files.append(Path("excluded2.txt"))
-    sample_info.excluded_files.append(Path("excluded3.txt"))
+    sample_info.excluded_files.append(PathPattern("/shared/storage/excluded2.txt"))
+    sample_info.excluded_files.append(PathPattern("/shared/storage/*.trr"))
 
     # convert to dict and back
     data = sample_info._to_dict()
     reconstructed = Info._from_dict(data)
 
-    assert reconstructed.excluded_files == [Path(p) for p in sample_info.excluded_files]
+    assert reconstructed.excluded_files == sample_info.excluded_files
 
 
 def test_from_dict_empty_excluded(sample_info):

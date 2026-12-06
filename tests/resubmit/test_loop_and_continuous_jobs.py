@@ -417,3 +417,22 @@ def test_cycle_submitted_from_another_machine_reaches_the_archive(sim, qq, job_d
     assert sim.jobs()[1].submit_host == "frontend.qqsim"
     assert info(job_dir, "job+0002").info.input_machine == "frontend.qqsim"
     assert "job0002.dat" in (job_dir / "ls_2.txt").read_text().split()
+
+
+def test_patterns_are_expanded_again_in_every_cycle(sim, qq, job_dir):
+    _loop_script(
+        job_dir,
+        "loop-end 3",
+        "exclude *.trr",
+        body=LOOP_BODY + "echo big > big_$QQ_LOOP_CURRENT.trr",
+    )
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+
+    # files created by earlier cycles match the pattern too
+    assert "big_1.trr" not in (job_dir / "ls_2.txt").read_text().split()
+    third = (job_dir / "ls_3.txt").read_text().split()
+    assert "big_1.trr" not in third
+    assert "big_2.trr" not in third
+    assert (job_dir / "big_3.trr").is_file()

@@ -7,6 +7,7 @@ import pytest
 
 from qq_lib.batch.pbs import PBS
 from qq_lib.core.error import QQError
+from qq_lib.properties.path_pattern import PathPattern
 
 HOST = "node1.qqsim"
 
@@ -279,3 +280,117 @@ def test_sync_that_does_not_finish_in_time_fails(sim, monkeypatch, tmp_path, sou
 
     with pytest.raises(QQError, match="connection timed out after 2 seconds"):
         PBS.sync_with_exclusions(source, tmp_path / "dest", HOST, None, [])
+
+
+def _patterns(directory, *patterns):
+    return [PathPattern.from_str(p, directory) for p in patterns]
+
+
+@pytest.fixture
+def tree(work):
+    """Files and directories for expanding patterns."""
+    for name in (
+        "a.trr",
+        "b.trr",
+        ".hidden.trr",
+        "with space.trr",
+        "x$(echo injected).trr",
+        "frames/1.xtc",
+        "frames/deep/2.xtc",
+        "notes.txt",
+    ):
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text("")
+    return work
+
+
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    [
+        # plain paths are returned even if they do not exist
+        (["notes.txt", "missing.dat"], ["notes.txt", "missing.dat"]),
+        # globs match dotfiles and file names with special characters, sorted
+        (
+            ["*.trr"],
+            [
+                ".hidden.trr",
+                "a.trr",
+                "b.trr",
+                "with space.trr",
+                "x$(echo injected).trr",
+            ],
+        ),
+        (["?.trr", "[a].trr"], ["a.trr", "b.trr"]),
+        (["**/*.xtc"], ["frames/1.xtc", "frames/deep/2.xtc"]),
+        (["frames/*"], ["frames/1.xtc", "frames/deep"]),
+        # a trailing slash matches only directories
+        (["*/"], ["frames"]),
+        # patterns that match nothing are dropped
+        (["*.gro"], []),
+        # duplicates are removed, the patterns keep their order
+        (["b.trr", "[ab].trr", "notes.txt"], ["b.trr", "a.trr", "notes.txt"]),
+        ([], []),
+    ],
+)
+def test_expand_patterns(sim, storage, tree, patterns, expected):
+    expanded = PBS.expand_patterns(HOST, _patterns(tree, *patterns))
+
+    assert expanded == [tree / name for name in expected]
+    assert bool(sim.calls("ssh")) is (storage == "remote" and bool(patterns))
+
+
+@pytest.mark.usefixtures("storage")
+def test_expand_patterns_outside_the_directory(tree, tmp_path):
+    (tmp_path / "ff").mkdir()
+    (tmp_path / "ff" / "lipid.itp").write_text("")
+
+    assert PBS.expand_patterns(HOST, _patterns(tree, "../ff/*.itp")) == [
+        tmp_path / "ff" / "lipid.itp"
+    ]
+
+
+def test_expand_patterns_on_the_current_host_never_uses_ssh(sim, tree, monkeypatch):
+    monkeypatch.delenv("QQ_SHARED_SUBMIT", raising=False)
+
+    assert PBS.expand_patterns(socket.getfqdn(), _patterns(tree, "*.txt")) == [
+        tree / "notes.txt"
+    ]
+    assert PBS.expand_patterns(None, _patterns(tree, "*.txt")) == [tree / "notes.txt"]
+    assert not sim.calls("ssh")
+
+
+def test_expand_patterns_on_unreachable_host_fails(sim, tree, monkeypatch):
+    monkeypatch.delenv("QQ_SHARED_SUBMIT", raising=False)
+    sim.set_host_reachable(HOST, False)
+
+    with pytest.raises(QQError, match="Could not expand paths on 'node1.qqsim'"):
+        PBS.expand_patterns(HOST, _patterns(tree, "*.trr"))
+
+
+def test_expand_patterns_on_shared_storage_does_not_need_the_host(
+    sim, tree, monkeypatch
+):
+    monkeypatch.setenv("QQ_SHARED_SUBMIT", "true")
+    sim.set_host_reachable(HOST, False)
+
+    assert PBS.expand_patterns(HOST, _patterns(tree, "a.*", "missing.dat")) == [
+        tree / "a.trr",
+        tree / "missing.dat",
+    ]
+
+
+def test_expand_patterns_on_shared_storage_uses_the_host_for_invisible_directories(
+    sim, tree, monkeypatch
+):
+    monkeypatch.setenv("QQ_SHARED_SUBMIT", "true")
+
+    # the base directory of the pattern does not exist here, so it may exist on the host
+    assert PBS.expand_patterns(HOST, _patterns(tree, "a.trr", "missing/*.trr")) == [
+        tree / "a.trr"
+    ]
+    assert len(sim.calls("ssh")) == 1
+
+    # unlike other operations, this does not stop qq from using shared storage
+    (tree / "file.txt").write_text("content")
+    assert PBS.read_remote_file(HOST, tree / "file.txt") == "content"
+    assert len(sim.calls("ssh")) == 1

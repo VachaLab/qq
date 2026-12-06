@@ -1,6 +1,7 @@
 ## Version 0.15.0
 
 - **BREAKING CHANGE:** As announced in qq v0.14, archive formats now MUST be printf-style patterns.
+- Glob patterns in `--include`, `--exclude`, and `--ignore` are now expanded every time they are used instead of once at submission.
 - Jobs can now be given a custom name at submission using `-n`/`--name` or the `name` qq directive.
 - Scratch root on Karolina and LUMI is now configurable.
 

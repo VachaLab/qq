@@ -157,16 +157,25 @@ class Syncer(Navigator):
             input_machine=info.input_machine,
             input_dir=info.input_dir,
             batch_system=self._batch_system,
-            included_files=info.included_files,
             excluded_files=info.excluded_files,
             ignored_files=info.ignored_files,
             runtime_files=[info.stdout_file, info.stderr_file],
+        )
+
+        # ideally, we would use the list of included files that were actually copied
+        # to the working directory when the job started (see `Runner._set_up_scratch_dir`).
+        # this list only exists in the process running the job, so we expand the patterns again instead;
+        # files that were created by the job and that match the pattern used for included files
+        # are also treated as included and not archived
+        included = self._batch_system.expand_patterns(
+            info.input_machine, info.included_files
         )
 
         archived = archiver.copy_to_archive(
             self._work_dir,
             self._main_node,
             None,
+            included,
             [self._work_dir / file for file in files] if files else None,
         )
 

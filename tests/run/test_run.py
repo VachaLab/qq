@@ -6,6 +6,7 @@ import socket
 from pathlib import Path
 
 import pytest
+import yaml
 from qqjob import files, info, job_env, submitted_id, write_script
 from qqsim import default_pbs_cluster, default_slurm_cluster
 
@@ -501,3 +502,65 @@ def test_run_without_a_job_id_fails(qq, job_dir, monkeypatch):
     assert result.exit_code == CFG.exit_codes.qq_run_fatal
     assert result.logged("Job has no associated job id")
     assert not (job_dir / "ran.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("qqsim_cluster", "queue"),
+    [(None, "cpu"), ("slurm-it4i", "qcpu")],
+    indirect=["qqsim_cluster"],
+)
+def test_patterns_are_expanded_when_they_are_used(sim, qq, job_dir, tmp_path, queue):
+    (job_dir / "big.trr").write_text("input")
+    (tmp_path / "ff").mkdir()
+    (tmp_path / "ff" / "lipid.itp").write_text("original")
+    write_script(
+        job_dir,
+        "ls -a > listing.txt\n"
+        "echo changed > lipid.itp\n"
+        # a file appears in the source directory of the included files during the run
+        f"echo new > {tmp_path}/ff/added.itp\n"
+        # and the job creates its own file with the same name
+        "echo mine > added.itp\n"
+        "mkdir sub && echo tmp > sub/deep.tmp && echo tmp > top.tmp",
+        "account proj-1",
+        "ncpus 1",
+        "exclude *.trr",
+        "include ../ff/*.itp",
+        "ignore **/*.tmp",
+    )
+
+    job_id = submitted_id(qq("submit", "-q", queue, "job.sh", cwd=job_dir))
+    sim.wait_for(job_id, "F")
+
+    assert info(job_dir).info.job_state == NaiveState.FINISHED
+    listing = (job_dir / "listing.txt").read_text().split()
+    assert "big.trr" not in listing
+    assert "lipid.itp" in listing
+    # included files are not copied back
+    assert not (job_dir / "lipid.itp").exists()
+    assert (tmp_path / "ff" / "lipid.itp").read_text() == "original"
+    # only the files that were actually included at the start are treated as included
+    assert (job_dir / "added.itp").read_text() == "mine\n"
+    # ignored patterns also match files created by the job
+    assert not (job_dir / "top.tmp").exists()
+    assert not (job_dir / "sub" / "deep.tmp").exists()
+
+
+def test_info_file_with_expanded_paths_written_by_older_qq(sim, qq, job_dir):
+    (job_dir / "a.dat").write_text("")
+    (job_dir / "b.dat").write_text("")
+    write_script(job_dir, "ls > listing.txt", "queue cpu", "exclude *.dat")
+    sim.pause("start")
+    job_id = submitted_id(qq("submit", "job.sh", cwd=job_dir))
+
+    # older versions of qq stored the paths matched at submission
+    info_file = job_dir / "job.qqinfo"
+    data = yaml.safe_load(info_file.read_text())
+    data["excluded_files"] = [str(job_dir / "a.dat")]
+    info_file.write_text(yaml.safe_dump(data))
+    sim.resume("start")
+    sim.wait_for(job_id, "F")
+
+    listing = (job_dir / "listing.txt").read_text().split()
+    assert "a.dat" not in listing
+    assert "b.dat" in listing
