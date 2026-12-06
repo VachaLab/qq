@@ -5,9 +5,13 @@ import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
+from qq_lib.core.common import relocate_by_name
 from qq_lib.core.error import QQError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # characters that make a pattern a glob pattern
 _GLOB_CHARACTERS = ("*", "?", "[")
@@ -123,36 +127,86 @@ class PathPattern:
 
         return Path(*parts[:-1]) if len(parts) > 1 else Path(parts[0])
 
-    def relocate(self, source: Path, destination: Path) -> PathPattern:
+    def relocate(self, source: Path, destination: Path) -> PathPattern | None:
         """
-        Create a pattern matching the counterparts of the matched files in another directory.
-
-        Patterns inside `source` keep their location relative to `source`.
-        Other patterns are matched by their last component, i.e., by file name.
+        Create a pattern matching the counterparts of the matched files in another directory,
+        keeping their location relative to `source`.
 
         Args:
             source: Directory the pattern is relative to.
             destination: Directory the files were placed in.
 
         Returns:
-            The relocated pattern.
+            The relocated pattern, or None if the pattern does not point inside `source`.
         """
         parts = PurePosixPath(self.pattern).parts
         source_parts = PurePosixPath(source).parts
-        trailing_slash = "/" if self.pattern.endswith("/") and len(parts) > 1 else ""
 
         if (
-            len(parts) > len(source_parts)
-            and parts[: len(source_parts)] == source_parts
+            len(parts) <= len(source_parts)
+            or parts[: len(source_parts)] != source_parts
         ):
-            relative = parts[len(source_parts) :]
-        else:
-            relative = parts[-1:]
+            return None
 
+        trailing_slash = "/" if self.pattern.endswith("/") else ""
         # unlike Path, os.path.join keeps the components of the pattern as they are
         return PathPattern(
-            f"{os.path.join(destination, *relative)}{trailing_slash}"  # noqa: PTH118
+            f"{os.path.join(destination, *parts[len(source_parts) :])}{trailing_slash}"  # noqa: PTH118
         )
+
+
+def expand_relocated(
+    patterns: list[PathPattern],
+    sources: list[Path],
+    destination: Path,
+    destination_host: str | None,
+    origin_host: str | None,
+    expand: Callable[[str | None, list[PathPattern]], list[Path]],
+) -> list[Path]:
+    """
+    Find the files in `destination` that correspond to the files matched by the patterns.
+
+    A pattern pointing inside one of `sources` (the first one that contains it) keeps its
+    location relative to that source and is expanded in `destination`, so it also matches
+    files created there. Any other pattern is expanded where it points and the matched files
+    are mapped to `destination` by name. Matching a glob pattern by its last component
+    instead would make it match far more files than intended.
+
+    Args:
+        patterns: The patterns to expand.
+        sources: Directories whose contents correspond to the contents of `destination`.
+        destination: The directory in which to find the files.
+        destination_host: Hostname of the machine on which `destination` is located,
+            or None if it is available from the current machine.
+        origin_host: Hostname of the machine on which the patterns pointing outside
+            of `sources` are expanded, or None for the current machine.
+        expand: Function expanding patterns on a host (see `BatchInterface.expand_patterns`).
+
+    Returns:
+        Logical absolute paths inside `destination`, without duplicates.
+
+    Raises:
+        QQError: If the patterns could not be expanded.
+    """
+    relocated: list[PathPattern] = []
+    elsewhere: list[PathPattern] = []
+    for pattern in patterns:
+        moved = next(
+            (m for s in sources if (m := pattern.relocate(s, destination))), None
+        )
+        if moved:
+            relocated.append(moved)
+        else:
+            elsewhere.append(pattern)
+
+    return list(
+        dict.fromkeys(
+            [
+                *expand(destination_host, relocated),
+                *relocate_by_name(expand(origin_host, elsewhere), destination),
+            ]
+        )
+    )
 
 
 def build_expansion_script(patterns: list[PathPattern]) -> str:

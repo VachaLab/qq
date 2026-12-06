@@ -36,6 +36,7 @@ from qq_lib.core.retryer import Retryer
 from qq_lib.info.informer import Informer
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import expand_relocated
 from qq_lib.properties.states import NaiveState
 from qq_lib.resubmit.resubmitter import Resubmitter
 
@@ -857,8 +858,10 @@ class Runner:
             wait_seconds=CFG.runner.retry_wait,
         ).run()
 
+        # files outside the input directory are never copied to the working directory,
+        # so there is nothing to exclude, and the transfer would refuse such paths
         excluded = [
-            *excluded_and_ignored,
+            *(p for p in excluded_and_ignored if p.is_relative_to(info.input_dir)),
             self._info_file,
             qq_out,
         ]
@@ -884,15 +887,27 @@ class Runner:
         """
         info = self._informer.info
 
-        # ignored files keep their location relative to the input directory
-        # the working directory is always available from the current machine
+        # the working directory mirrors the input directory
+        # and is always available from the current machine
         ignored: list[Path] = Retryer(
-            self._batch_system.expand_patterns,
+            expand_relocated,
+            info.ignored_files,
+            [info.input_dir],
+            self._work_dir,
             None,
-            [p.relocate(info.input_dir, self._work_dir) for p in info.ignored_files],
+            info.input_machine,
+            self._batch_system.expand_patterns,
             max_tries=CFG.runner.retry_tries,
             wait_seconds=CFG.runner.retry_wait,
         ).run()
+
+        # the standard output and error files of the job are qq runtime files, not results
+        # of the job, so they are always copied back, even if an ignored pattern matches them
+        runtime_files = {
+            logical_resolve(self._work_dir / info.stdout_file),
+            logical_resolve(self._work_dir / info.stderr_file),
+        }
+        ignored = [p for p in ignored if p not in runtime_files]
 
         # explicitly included files were copied to the root of the working directory
         # we use the files that were actually copied, not the patterns (see `_set_up_scratch_dir`)

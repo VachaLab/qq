@@ -22,6 +22,8 @@
 - A qq directive with a non-numeric value for a numeric option (e.g. `# qq ncpus eight`) is now rejected at submission with a clear error.
 - The QOS of a user on Slurm is now cached after the first lookup, so checking the availability of partitions no longer calls `sacctmgr` every time.
 - A loop or continuous job is no longer continued if its name differs from the name of the previous job.
+- Jobs no longer fail when an excluded or ignored path points outside the input directory.
+- The standard output and error files of a job are now always transferred back, even if they match an ignored path.
 
 ### Internal changes
 

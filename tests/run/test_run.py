@@ -564,3 +564,36 @@ def test_info_file_with_expanded_paths_written_by_older_qq(sim, qq, job_dir):
     listing = (job_dir / "listing.txt").read_text().split()
     assert "a.dat" not in listing
     assert "b.dat" in listing
+
+
+@pytest.mark.parametrize("ignored", ["*.out,*.err", "job.out,job.err"])
+def test_ignored_files_never_include_the_output_of_the_job(sim, qq, job_dir, ignored):
+    write_script(job_dir, "echo output\necho error >&2\necho new > program.out")
+
+    job_info = _run(sim, qq, job_dir, "--ignore", ignored)
+
+    assert job_info.job_state == NaiveState.FINISHED
+    assert (job_dir / "job.out").read_text() == "output\n"
+    assert (job_dir / "job.err").read_text() == "error\n"
+
+
+def test_selections_outside_the_input_directory(sim, qq, job_dir, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "x.tmp").write_text("")
+    (tmp_path / "elsewhere" / "x.trr").write_text("")
+    write_script(job_dir, "echo new > x.tmp\necho new > y.tmp")
+
+    job_info = _run(
+        sim,
+        qq,
+        job_dir,
+        "--exclude",
+        "../elsewhere/*.trr",
+        "--ignore",
+        "../elsewhere/*.tmp",
+    )
+
+    assert job_info.job_state == NaiveState.FINISHED
+    # an ignored file outside the input directory is matched by its name
+    assert not (job_dir / "x.tmp").exists()
+    assert (job_dir / "y.tmp").read_text() == "new\n"

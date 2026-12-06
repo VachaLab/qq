@@ -12,6 +12,7 @@ from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
 from qq_lib.core.logical_paths import logical_resolve
 from qq_lib.core.retryer import Retryer
+from qq_lib.properties.path_pattern import expand_relocated
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -395,11 +396,16 @@ class Archiver:
         """
         # archiving moves files from `dir` to the archive, so a pattern pointing into the archive
         # matches the files in `dir` with the same location relative to the archive,
-        # other patterns match the files in `dir` with the same name
+        # other patterns inside the input directory match the files in `dir` with the same location
+        # relative to the input directory (`dir` mirrors the input directory)
         ignored = Retryer(
-            self._batch_system.expand_patterns,
+            expand_relocated,
+            self._ignored_files,
+            [self._archive, self._input_dir],
+            dir,
             host,
-            [p.relocate(self._archive, dir) for p in self._ignored_files],
+            self._input_machine,
+            self._batch_system.expand_patterns,
             max_tries=CFG.archiver.retry_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()

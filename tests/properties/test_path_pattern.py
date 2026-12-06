@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from qq_lib.batch.interface import BatchInterface
 from qq_lib.core.error import QQError
 from qq_lib.properties.path_pattern import (
     PathPattern,
     build_expansion_script,
+    expand_relocated,
     parse_expansion_output,
 )
 
@@ -84,20 +86,78 @@ def test_base_dir(pattern, base_dir):
 @pytest.mark.parametrize(
     ("pattern", "relocated"),
     [
-        # patterns inside the source directory keep their relative location
         (f"{INPUT}/*.tmp", f"{WORK}/*.tmp"),
         (f"{INPUT}/sub/**/*.tmp", f"{WORK}/sub/**/*.tmp"),
         (f"{INPUT}/frames*/", f"{WORK}/frames*/"),
         (f"{INPUT}/a.txt", f"{WORK}/a.txt"),
-        # other patterns are matched by name
-        ("/elsewhere/data/*.big", f"{WORK}/*.big"),
-        ("/elsewhere/*/data.txt", f"{WORK}/data.txt"),
-        # a directory merely sharing a prefix with the source is not inside it
-        (f"{INPUT}2/x.txt", f"{WORK}/x.txt"),
     ],
 )
-def test_relocate(pattern, relocated):
+def test_relocate_keeps_the_relative_location(pattern, relocated):
     assert PathPattern(pattern).relocate(INPUT, WORK) == PathPattern(relocated)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "/elsewhere/data/*.big",
+        # a directory merely sharing a prefix with the source is not inside it
+        f"{INPUT}2/x.txt",
+        # the source itself
+        f"{INPUT}",
+    ],
+)
+def test_relocate_outside_the_source(pattern):
+    assert PathPattern(pattern).relocate(INPUT, WORK) is None
+
+
+def test_expand_relocated(tmp_path):
+    source, work, elsewhere = tmp_path / "input", tmp_path / "work", tmp_path / "else"
+    for path in (
+        work / "a.tmp",
+        work / "sub" / "b.tmp",
+        work / "x.big",
+        work / "y.big",
+        elsewhere / "x.big",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    patterns = [
+        PathPattern.from_str(p, source)
+        for p in ("*.tmp", "sub/*.tmp", "../else/*.big", "../else/missing/*")
+    ]
+    calls = []
+
+    def expand(host, patterns):
+        calls.append((host, [str(p) for p in patterns]))
+        return BatchInterface.expand_patterns(None, patterns)
+
+    expanded = expand_relocated(patterns, [source], work, "worker", "origin", expand)
+
+    # patterns inside the source are expanded in the destination,
+    # other patterns where they point, and the matched files are mapped by name
+    assert expanded == [work / "a.tmp", work / "sub" / "b.tmp", work / "x.big"]
+    assert calls == [
+        ("worker", [f"{work}/*.tmp", f"{work}/sub/*.tmp"]),
+        ("origin", [f"{elsewhere}/*.big", f"{elsewhere}/missing/*"]),
+    ]
+
+
+def test_expand_relocated_uses_the_first_source_containing_the_pattern(tmp_path):
+    source, archive, work = (
+        tmp_path / "input",
+        tmp_path / "input" / "storage",
+        tmp_path / "work",
+    )
+    (work / "storage").mkdir(parents=True)
+    (work / "job0002.log").touch()
+    (work / "storage" / "job0002.log").touch()
+    patterns = [PathPattern.from_str("storage/*.log", source)]
+
+    expanded = expand_relocated(
+        patterns, [archive, source], work, None, None, BatchInterface.expand_patterns
+    )
+
+    assert expanded == [work / "job0002.log"]
 
 
 def test_patterns_are_hashable_and_comparable():
