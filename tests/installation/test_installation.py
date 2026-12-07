@@ -25,6 +25,8 @@ build = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build)
 
 VERSION = "1.2.3"
+SCRIPT = "loop-eta"
+SCRIPTS_WARNING = "The qq scripts are experimental"
 CLEAN_PATH = "/usr/local/bin:/usr/bin:/bin"
 START = "# >>> This block is managed by qq >>>"
 END = "# <<< This block is managed by qq <<<"
@@ -44,9 +46,10 @@ needs_rsync = pytest.mark.skipif(
 )
 
 # A stand-in for the qq executable. It prints the version from the VERSION file,
-# the path given to `qq cd`, and its own location for `qq where`.
+# the path given to `qq cd`, and its own location for `qq where`. Like the real one,
+# it finds its files also when it is run through a link (as a qq script).
 FAKE_QQ = """#!/bin/bash
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 if [ -n "${_QQ_COMPLETE:-}" ]; then
     echo "# completion: ${_QQ_COMPLETE}"
     exit 0
@@ -76,13 +79,19 @@ fi
 """
 
 
-def make_release(directory: Path, version: str = VERSION) -> str:
+def make_release(
+    directory: Path, version: str = VERSION, with_scripts: bool = True
+) -> str:
     """Create a fake qq release and return its base URL."""
     bundle = directory / "build" / "qq"
     (bundle / "_internal").mkdir(parents=True)
     (bundle / "VERSION").write_text(version + "\n")
     (bundle / "qq").write_text(FAKE_QQ)
     (bundle / "qq").chmod(0o755)
+    if with_scripts:
+        # like in the real bundle, the qq scripts are links to the qq executable
+        (bundle / "scripts").mkdir()
+        (bundle / "scripts" / SCRIPT).symlink_to(Path("..") / "qq")
 
     with tarfile.open(directory / "qq-release.tar.gz", "w:gz") as archive:
         archive.add(bundle, arcname="qq")
@@ -667,6 +676,7 @@ def test_scripts_print_help(tmp_path, home, url, help_option):
     installer, uninstaller = make_scripts(tmp_path, [home])
 
     assert "--zsh" in run_script(installer, home, url, help_option).stdout
+    assert "--include-scripts" in run_script(installer, home, url, help_option).stdout
     assert "Removes qq" in run_script(uninstaller, home, url, help_option).stdout
     assert list(home.iterdir()) == []
 
@@ -801,3 +811,130 @@ def test_install_from_terminal_does_not_hang(tmp_path, home, url):
     exit_code = run_in_terminal(["bash", str(installer), *flags], env, timeout=60)
 
     assert exit_code == 0
+
+
+def test_install_without_scripts_does_not_make_them_available(tmp_path, home, url):
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (home / ".qq" / "qq" / "scripts" / SCRIPT).is_symlink()
+    assert (
+        run_shell(home, "bash", "-lc", f"command -v {SCRIPT} || echo no").strip()
+        == "no"
+    )
+    assert SCRIPTS_WARNING not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["bash", "-lc", f"{SCRIPT} --version"],
+        ["bash", "-c", f'. "$HOME/.bashrc"; {SCRIPT} --version'],
+        ["bash", "-ic", f"{SCRIPT} --version"],
+    ],
+)
+def test_install_with_scripts_makes_them_available(tmp_path, home, url, command):
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url, "--include-scripts")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "qq scripts" in result.stdout
+    # the scripts are run by the qq executable
+    assert run_shell(home, *command).strip() == VERSION
+    assert run_shell(home, "bash", "-lc", "qq --version").strip() == VERSION
+
+
+def test_install_with_scripts_warns_that_they_are_experimental(tmp_path, home, url):
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url, "--include-scripts")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert SCRIPTS_WARNING in result.stdout
+    # the warning comes after the summary, so that it is not missed
+    assert result.stdout.index(SCRIPTS_WARNING) > result.stdout.index("Summary")
+
+
+def test_install_without_scripts_removes_them_from_path(tmp_path, home, url):
+    installer, _ = make_scripts(tmp_path, [home])
+    assert run_script(installer, home, url, "--include-scripts").returncode == 0
+
+    result = run_script(installer, home, url)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        run_shell(home, "bash", "-lc", f"command -v {SCRIPT} || echo no").strip()
+        == "no"
+    )
+    assert run_shell(home, "bash", "-lc", "qq --version").strip() == VERSION
+
+
+def test_uninstall_removes_scripts(tmp_path, home, url):
+    installer, uninstaller = make_scripts(tmp_path, [home])
+    assert run_script(installer, home, url, "--include-scripts").returncode == 0
+
+    result = run_script(uninstaller, home, url)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (home / ".qq").exists()
+    assert (
+        run_shell(home, "bash", "-lc", f"command -v {SCRIPT} || echo no").strip()
+        == "no"
+    )
+
+
+def test_install_with_scripts_from_release_without_them(tmp_path, home):
+    release = tmp_path / "release"
+    release.mkdir()
+    url = make_release(release, with_scripts=False)
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url, "--include-scripts")
+
+    assert result.returncode == 1
+    assert "does not contain the qq scripts" in result.stderr
+    assert list(home.iterdir()) == []
+
+
+@needs_rsync
+def test_install_shared_bundle_with_scripts(tmp_path, url):
+    main = tmp_path / "main"
+    other = tmp_path / "other"
+    main.mkdir()
+    other.mkdir()
+    scratch = tmp_path / "scratch" / "qq"
+    scratch.parent.mkdir()
+    installer, _ = make_scripts(tmp_path, [other], shared=True, main_home=main)
+
+    result = run_script(installer, main, url, "--include-scripts", scratch=scratch)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # the scripts are used from the copy on the scratch, like qq itself
+    assert run_shell(other, "bash", "-lc", f"command -v {SCRIPT}").strip() == str(
+        scratch / "scripts" / SCRIPT
+    )
+    assert run_shell(other, "bash", "-lc", f"{SCRIPT} where").strip() == str(scratch)
+
+
+@needs_zsh
+def test_install_zsh_with_scripts(tmp_path, home, url):
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url, "--zsh", "--include-scripts")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_shell(home, "zsh", "-c", f"{SCRIPT} --version").strip() == VERSION
+    assert run_shell(home, "zsh", "-ic", f"{SCRIPT} --version").strip() == VERSION
+
+
+@needs_fish
+def test_install_fish_with_scripts(tmp_path, home, url):
+    installer, _ = make_scripts(tmp_path, [home])
+
+    result = run_script(installer, home, url, "--fish", "--include-scripts")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert run_shell(home, "fish", "-c", f"{SCRIPT} --version").strip() == VERSION

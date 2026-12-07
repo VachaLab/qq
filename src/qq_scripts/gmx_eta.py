@@ -1,23 +1,9 @@
-#!/usr/bin/env -S uv run --script
-
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 """
 Get the estimated time of a Gromacs simulation finishing.
-Version qq 0.14.0.
-Requires `uv`: https://docs.astral.sh/uv
 """
-
-# /// script
-# requires-python = ">=3.15"
-# dependencies = [
-#     "qq",
-# ]
-#
-# [tool.uv.sources]
-# qq = { git = "https://github.com/VachaLab/qq.git", tag = "v0.14.0" }
-# ///
 
 import argparse
 import getpass

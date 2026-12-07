@@ -1,25 +1,10 @@
-#!/usr/bin/env -S uv run --quiet --script
-
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 """
 Report running qq jobs with low CPU utilization.
 The script is meant to be run periodically as a cron job.
-
-Version qq 0.14.0.
-Requires `uv`: https://docs.astral.sh/uv
 """
-
-# /// script
-# requires-python = ">=3.15"
-# dependencies = [
-#     "qq",
-# ]
-#
-# [tool.uv.sources]
-# qq = { git = "https://github.com/VachaLab/qq.git", tag = "v0.14.0" }
-# ///
 
 import contextlib
 import getpass

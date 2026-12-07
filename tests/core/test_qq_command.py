@@ -9,7 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from qq_lib import __version__
+from qq_scripts import SCRIPTS
 
 
 def test_version_is_printed(qq, tmp_path):
@@ -77,3 +80,22 @@ def test_help_does_not_import_the_commands(tmp_path):
 
     assert "submit" in result.stdout
     assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+@pytest.mark.parametrize("name", sorted(SCRIPTS))
+def test_entry_point_runs_qq_scripts_by_name(tmp_path, name):
+    # the bundle contains links to the qq executable named after the qq scripts
+    main = Path(__file__).parents[2] / "src" / "main.py"
+    link = tmp_path / name
+    link.symlink_to(main)
+
+    result = subprocess.run(
+        [sys.executable, str(link), "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.lower().startswith(f"usage: {name} ")

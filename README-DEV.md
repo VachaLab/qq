@@ -1,6 +1,12 @@
 ## Pyinstaller run
 
-uv run pyinstaller --name qq --onedir --clean --copy-metadata readchar src/main.py
+```bash
+uv run pyinstaller qq.spec
+```
+
+## qq scripts
+
+The official qq scripts live in `src/qq_scripts`, one module with a `main` function per script, listed in `qq_scripts.SCRIPTS`. They are not separate programs: the `scripts` directory of the bundle contains links to the qq executable named after the scripts, and `src/main.py` runs the script matching the name it was called with. The installer puts this directory on PATH only with `--include-scripts`. In a development environment, run a script with `uv run python -m qq_scripts.<module>`.
 
 ## Installation scripts
 

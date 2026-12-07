@@ -67,9 +67,6 @@ patch = ["subprocess"]
 write_to = "src/qq_lib/_version.py"
 version_scheme = "only-version"
 
-[tool.ruff]
-extend-include = ["scripts/qq_scripts/*"]
-
 [tool.ruff.lint]
 extend-select = [
     "F",   # Pyflakes rules
