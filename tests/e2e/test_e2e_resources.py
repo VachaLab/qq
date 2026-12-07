@@ -107,3 +107,20 @@ def test_queues_and_nodes_of_the_cluster(cluster, qq, tmp_path):
         assert queue in queues.output
     assert nodes.exit_code == 0
     assert len(nodes.output) > 0
+
+
+def test_repeated_directive_is_reported_unless_overridden(sim, qq, script, tmp_path):
+    job_dir = tmp_path / "job"
+    # the cluster directives already request one CPU core
+    script(job_dir, "env -0 > env.txt", "ncpus 3", "walltime 1h", "walltime 2h")
+
+    submitted = qq("submit", "job.sh", "--ncpus", "2", cwd=job_dir)
+    sim.wait_for(submitted.job_id(), "F")
+
+    # the command line overrides both values of ncpus, so only walltime is reported
+    assert not submitted.says("Option 'ncpus' is specified multiple times")
+    assert submitted.says("Option 'walltime' is specified multiple times")
+    assert submitted.says("Using the last value '2h'.")
+    env = job_env(job_dir / "env.txt")
+    assert env["QQ_NCPUS"] == "2"
+    assert float(env["QQ_WALLTIME"]) == 2  # in hours

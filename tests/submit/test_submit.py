@@ -201,6 +201,64 @@ def test_repeated_directive_uses_the_last_value(sim, qq, job_dir):
     assert result.logged("Option 'ncpus' is specified multiple times", "WARNING")
 
 
+def test_repeated_directive_overridden_on_the_command_line_is_not_reported(
+    sim, qq, job_dir
+):
+    write_script(job_dir, "", "ncpus 2", "ncpus 3", "walltime 1h", "walltime 2h")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "--ncpus", "4", "job.sh", cwd=job_dir)
+
+    assert sim.job(submitted_id(result)).ncpus == 4
+    assert not result.logged("Option 'ncpus' is specified multiple times")
+    # overriding one option does not hide the warning about another
+    assert result.logged("Option 'walltime' is specified multiple times", "WARNING")
+
+
+@pytest.mark.parametrize(
+    ("directives", "args"),
+    [
+        (["mem 1gb", "mem 2gb"], ["--mem-per-cpu", "1gb"]),
+        (["mem-per-cpu 1gb", "mem-per-cpu 2gb"], ["--mem", "4gb"]),
+        (["ncpus-per-node 2", "ncpus-per-node 4"], ["--ncpus", "8"]),
+        (["workdir scratch_local", "work-dir input_dir"], ["--work-dir", "input_dir"]),
+        (["exclude a.txt", "exclude b.txt"], ["--exclude", "c.txt"]),
+        (["ngpus 1", "ngpus 2"], ["--ngpus", "0"]),
+    ],
+    ids=[
+        "coupled-resource",
+        "coupled-resource-reversed",
+        "coupled-cpus",
+        "alternative-spelling",
+        "pattern-list",
+        "zero-value",
+    ],
+)
+def test_repeated_directive_overridden_by_a_related_option_is_not_reported(
+    sim, qq, job_dir, directives, args
+):
+    write_script(job_dir, "", *directives)
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", *args, "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert not result.logged("is specified multiple times")
+
+
+def test_repeated_directive_with_an_empty_command_line_value_is_reported(
+    sim, qq, job_dir
+):
+    # an empty value on the command line does not override the script
+    write_script(job_dir, "", "exclude a.txt", "exclude b.txt")
+    sim.pause("start")
+
+    result = qq("submit", "-q", "cpu", "--exclude", "", "job.sh", cwd=job_dir)
+
+    assert result.exit_code == 0
+    assert result.logged("Option 'exclude' is specified multiple times", "WARNING")
+
+
 @pytest.mark.parametrize(
     ("directive", "message"),
     [

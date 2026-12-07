@@ -65,6 +65,7 @@ class SubmitterFactory:
             QQError: If required information, such as the submission queue, is missing.
         """
         self._parser.parse()
+        self._warn_about_duplicated_options()
 
         BatchSystem = self._get_batch_system()
         queue = self._get_queue()
@@ -104,6 +105,40 @@ class SubmitterFactory:
             if job_type in {JobType.LOOP, JobType.CONTINUOUS}
             else None,
         )
+
+    def _warn_about_duplicated_options(self) -> None:
+        """
+        Print a warning for each option specified multiple times in the script.
+
+        Options overridden on the command line are skipped.
+        """
+        for option, (key, value) in self._parser.get_duplicated_options().items():
+            if not self._is_overridden_on_command_line(option):
+                logger.warning(
+                    f"Option '{key}' is specified multiple times in '{self._script!s}'. Using the last value '{value}'."
+                )
+
+    def _is_overridden_on_command_line(self, option: str) -> bool:
+        """
+        Check whether the value of an option from the script is replaced
+        by a value specified on the command line.
+
+        For coupled resources (e.g., `mem` and `mem_per_cpu`), setting any field
+        of the coupling on the command line overrides all fields of the coupling
+        from the script, since the merged resources take the whole coupling
+        from the command line (see `Resources.merge_resources`).
+
+        An empty value on the command line does not override the script.
+
+        Args:
+            option: Name of the option in snake case.
+
+        Returns:
+            True if the option is overridden on the command line, False otherwise.
+        """
+        coupling = Resources.get_coupling_for_field(option)
+        options = coupling.get_fields() if coupling else (option,)
+        return any(self._kwargs.get(name) not in (None, "") for name in options)
 
     def _get_batch_system(self) -> type[BatchInterface]:
         """

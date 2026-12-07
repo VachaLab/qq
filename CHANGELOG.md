@@ -28,6 +28,7 @@
 - Jobs no longer fail when an excluded or ignored path points outside the input directory.
 - The standard output and error files of a job are now always transferred back, even if they match an ignored path.
 - `SubmitterFactory` and `Submitter` in `qq_lib` now accept a script path relative to the current directory.
+- The warning about a qq directive specified multiple times in a script is no longer printed if the option is overridden on the command line.
 
 ### Internal changes
 
