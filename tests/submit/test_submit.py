@@ -320,6 +320,92 @@ def test_submission_fails_when_no_script_is_submitted(sim, qq, tmp_path):
     assert sim.jobs() == []
 
 
+@pytest.mark.parametrize(
+    ("scripts", "args", "message"),
+    [
+        (
+            ["a/job.sh", "b/job.sh"],
+            ["a/job.sh", "b/job.sh", "./a/../a/job.sh"],
+            "Script './a/../a/job.sh' ({tmp}/a/job.sh) is the same as script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+        (
+            ["a/job.sh", "a/other.sh"],
+            ["a/job.sh", "a/other.sh"],
+            "Script 'a/other.sh' ({tmp}/a/other.sh) is in the same directory as script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+        (
+            ["a/job.sh", "a/b/job.sh"],
+            ["a/b/job.sh", "a/job.sh"],
+            "Script 'a/b/job.sh' ({tmp}/a/b/job.sh) is in a subdirectory of the directory of script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+        (
+            ["a/job.sh", "a/b/c/job.sh"],
+            ["a/job.sh", "a/b/c/job.sh"],
+            "Script 'a/b/c/job.sh' ({tmp}/a/b/c/job.sh) is in a subdirectory of the directory of script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+        (
+            ["a/job.sh", "b/job.sh"],
+            ["a/job.sh", "b/job.sh", "link/job.sh"],
+            "Script 'link/job.sh' ({tmp}/a/job.sh) is the same as script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+        (
+            ["a/job.sh", "a/b/job.sh"],
+            ["link/b/job.sh", "a/job.sh"],
+            "Script 'link/b/job.sh' ({tmp}/a/b/job.sh) is in a subdirectory of the directory of script 'a/job.sh' ({tmp}/a/job.sh)",
+        ),
+    ],
+    ids=[
+        "duplicate",
+        "same-directory",
+        "nested",
+        "nested-deeper",
+        "symlink",
+        "symlink-nested",
+    ],
+)
+def test_scripts_submitted_together_must_have_separate_directories(
+    sim, qq, tmp_path, scripts, args, message
+):
+    for script in scripts:
+        path = tmp_path / script
+        write_script(path.parent, "", "queue cpu", name=path.name)
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+
+    result = qq("submit", *args, cwd=tmp_path)
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged(message.format(tmp=tmp_path.resolve()), "ERROR")
+    assert result.logged("Submission aborted. No jobs were submitted.", "ERROR")
+    assert sim.jobs() == []
+    assert not list(tmp_path.rglob("*.qqinfo"))
+
+
+def test_all_problems_with_directories_are_reported(sim, qq, tmp_path):
+    for directory in ("a", "a/b", "c"):
+        write_script(tmp_path / directory, "", "queue cpu")
+    write_script(tmp_path / "c", "", "queue cpu", name="other.sh")
+
+    result = qq(
+        "submit", "a/job.sh", "a/b/job.sh", "c/job.sh", "c/other.sh", cwd=tmp_path
+    )
+
+    assert result.exit_code == CFG.exit_codes.default
+    assert result.logged("'c/other.sh'", "ERROR")
+    assert result.logged("'a/b/job.sh'", "ERROR")
+    assert sim.jobs() == []
+
+
+def test_directories_with_a_common_prefix_are_not_nested(sim, qq, tmp_path):
+    for directory in ("job", "job-2"):
+        write_script(tmp_path / directory, "", "queue cpu")
+    sim.pause("start")
+
+    result = qq("submit", "job/job.sh", "job-2/job.sh", cwd=tmp_path)
+
+    assert result.exit_code == 0
+    assert len(sim.jobs()) == 2
+
+
 def test_dependent_job_waits(sim, qq, tmp_path):
     write_script(tmp_path / "first", "qqsim-barrier first", "queue cpu")
     write_script(tmp_path / "second", "", "queue cpu")

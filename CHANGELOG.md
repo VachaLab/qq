@@ -6,6 +6,7 @@
 - The official qq scripts are now shipped with qq and can be installed using `--include-scripts`.
 - Scratch root on Karolina and LUMI is now configurable.
 - qq commands start slightly faster.
+- When submitting multiple scripts, `qq submit` now checks that each script is in its own directory, that no directory is inside another one, and that no script is given more than once. If any of these rules is broken, no job is submitted.
 
 ### Bug fixes
 
