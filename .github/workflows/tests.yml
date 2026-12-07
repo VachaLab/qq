@@ -32,7 +32,7 @@ jobs:
               run: uv run ty check .
 
             - name: Run pytest
-              run: uv run pytest -n auto --cov=src --cov-report=xml
+              run: uv run pytest -n auto --cov=src/qq_lib --cov-report=xml
 
             - name: Upload coverage to Codecov
               uses: codecov/codecov-action@v6
