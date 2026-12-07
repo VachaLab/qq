@@ -97,3 +97,90 @@ def test_collection_is_found_recursively(sim, qq, script, tmp_path):
     assert set(found.states()) == set(jobs)
     assert nested not in found.states()
     assert len(respawned.submitted()) == 2
+
+
+@pytest.mark.parametrize(
+    ("scripts", "submitted", "problem"),
+    [
+        (
+            ["job01/job.sh", "job01/analysis.sh", "job02/job.sh"],
+            ["job01/job.sh", "job01/analysis.sh", "job02/job.sh"],
+            (
+                "Script 'job01/analysis.sh' ({tmp}/job01/analysis.sh) is in the same directory "
+                "as script 'job01/job.sh' ({tmp}/job01/job.sh). Each job must have its own directory."
+            ),
+        ),
+        (
+            ["job01/job.sh", "job01/extension/job.sh", "job02/job.sh"],
+            ["job01/job.sh", "job01/extension/job.sh", "job02/job.sh"],
+            (
+                "Script 'job01/extension/job.sh' ({tmp}/job01/extension/job.sh) is in a subdirectory "
+                "of the directory of script 'job01/job.sh' ({tmp}/job01/job.sh). Jobs cannot be nested."
+            ),
+        ),
+        (
+            ["job01/job.sh", "job02/job.sh"],
+            ["job01/job.sh", "job02/job.sh", "./job01/job.sh"],
+            (
+                "Script './job01/job.sh' ({tmp}/job01/job.sh) is the same as script "
+                "'job01/job.sh' ({tmp}/job01/job.sh). Each script can only be submitted once."
+            ),
+        ),
+        (
+            ["job01/job.sh", "job02/job.sh"],
+            ["job01/job.sh", "job02/job.sh", "latest/job.sh"],
+            (
+                "Script 'latest/job.sh' ({tmp}/job01/job.sh) is the same as script "
+                "'job01/job.sh' ({tmp}/job01/job.sh). Each script can only be submitted once."
+            ),
+        ),
+    ],
+    ids=["same-directory", "nested", "duplicate", "symlinked-directory"],
+)
+def test_collection_with_conflicting_directories_is_refused(
+    sim, qq, script, tmp_path, scripts, submitted, problem
+):
+    for path in scripts:
+        script((tmp_path / path).parent, "exit 0", name=(tmp_path / path).name)
+    # a symlink pointing to one of the job directories, e.g. to the newest replica
+    (tmp_path / "latest").symlink_to(tmp_path / "job01")
+
+    refused = qq("submit", *submitted, cwd=tmp_path)
+
+    assert refused.exit_code == 91
+    assert refused.says(problem.format(tmp=tmp_path.resolve()))
+    assert refused.says("Submission aborted. No jobs were submitted.")
+    assert sim.jobs() == []
+    assert not list(tmp_path.rglob("*.qqinfo"))
+
+    # once the conflicting script is left out, the collection is submitted and runs
+    fixed = qq("submit", "job01/job.sh", "job02/job.sh", cwd=tmp_path)
+    sim.wait_until_idle()
+
+    assert fixed.says("2/2 jobs submitted successfully.")
+    for directory in ("job01", "job02"):
+        assert list(
+            qq("info", "--brief", cwd=tmp_path / directory).states().values()
+        ) == ["finished"]
+
+
+def test_jobs_in_directories_with_a_common_prefix_are_submitted(
+    sim, qq, script, tmp_path
+):
+    # replica1 is not a parent of replica10, even though its name is a prefix
+    for directory in ("replica1", "replica10", "replica1-extended"):
+        script(tmp_path / directory, "exit 0")
+
+    submitted = qq(
+        "submit",
+        "replica1/job.sh",
+        "replica10/job.sh",
+        "replica1-extended/job.sh",
+        cwd=tmp_path,
+    )
+    sim.wait_until_idle()
+
+    assert submitted.says("3/3 jobs submitted successfully.")
+    assert len(sim.jobs()) == 3
+    for directory in ("replica1", "replica10", "replica1-extended"):
+        assert _runtime(tmp_path / directory) == RUNTIME
