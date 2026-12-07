@@ -84,7 +84,7 @@ class Submitter:
                 the BatchInterface used for job submission.
             queue: The name of the batch system queue to which the job will be submitted.
             account: The name of the account to use for the job.
-            script: Path to the job script to submit.
+            script: Path to the job script to submit. May be relative to the current directory.
             job_type: Type of the job to submit (e.g. standard, loop).
             resources: Job resource requirements (e.g., CPUs, memory, walltime).
             loop_info: Optional information for loop jobs. Pass None if not applicable.
@@ -119,8 +119,9 @@ class Submitter:
         self._server = server
         self._account = account
         self._loop_info = loop_info
-        self._script = script
-        self._input_dir = logical_resolve(script).parent
+        # a relative path would be wrong once the batch system changes to the input directory
+        self._script = logical_resolve(script)
+        self._input_dir = self._script.parent
         self._script_name = script.name
         self._name = Submitter._check_name(name)
         self._job_name = self._construct_job_name()

@@ -13,6 +13,7 @@ lazy from qq_lib.core.common import (
 )
 lazy from qq_lib.core.config import CFG
 lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
 lazy from qq_lib.properties.depend import Depend
 lazy from qq_lib.properties.interpreter import Interpreter
 lazy from qq_lib.properties.job_type import JobType
@@ -41,11 +42,13 @@ class SubmitterFactory:
         Initialize the factory with the script, command-line parameters, and additional options.
 
         Args:
-            script: Path to the script to submit.
+            script: Path to the script to submit. May be relative to the current directory.
             **kwargs: Keyword arguments from the command line.
         """
         from qq_lib.submit.cli import submit
 
+        # a relative path would be wrong once the batch system changes to the input directory
+        script = logical_resolve(script)
         self._parser = Parser(script, submit.params)
         self._script = script
         self._input_dir = script.parent

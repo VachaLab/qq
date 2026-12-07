@@ -26,6 +26,7 @@
 - A loop or continuous job is no longer continued if its name differs from the name of the previous job.
 - Jobs no longer fail when an excluded or ignored path points outside the input directory.
 - The standard output and error files of a job are now always transferred back, even if they match an ignored path.
+- `SubmitterFactory` and `Submitter` in `qq_lib` now accept a script path relative to the current directory.
 
 ### Internal changes
 

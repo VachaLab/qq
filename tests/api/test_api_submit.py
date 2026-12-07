@@ -7,6 +7,7 @@ about the job it is going to submit.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from qqjob import info, write_script
@@ -38,6 +39,41 @@ def test_job_is_submitted_and_runs(sim, directives, job_dir):
     sim.wait_for(job_id, "F")
     assert info(job_dir).get_real_state() == RealState.FINISHED
     assert (job_dir / "result.txt").read_text() == "done\n"
+
+
+def test_script_path_may_be_relative(sim, directives, job_dir, tmp_path, monkeypatch):
+    write_script(job_dir, "echo done > result.txt", *directives)
+    monkeypatch.chdir(tmp_path)
+
+    submitter = SubmitterFactory(Path("job/job.sh")).make_submitter()
+    job_id = submitter.submit()
+
+    assert submitter.get_script() == job_dir / "job.sh"
+    assert submitter.get_input_dir() == job_dir
+    assert info(job_dir).info.input_dir == job_dir
+    sim.wait_for(job_id, "F")
+    assert info(job_dir).get_real_state() == RealState.FINISHED
+    assert (job_dir / "result.txt").read_text() == "done\n"
+
+
+@pytest.mark.usefixtures("sim")
+def test_submitter_accepts_a_relative_script_path(
+    directives, job_dir, tmp_path, monkeypatch
+):
+    write_script(job_dir, "", *directives)
+    monkeypatch.chdir(tmp_path)
+
+    submitter = Submitter(
+        batch_system=PBS,
+        queue="cpu",
+        account=None,
+        script=Path("job/job.sh"),
+        job_type=JobType.STANDARD,
+        resources=Resources(ncpus=1),
+    )
+
+    assert submitter.get_script() == job_dir / "job.sh"
+    assert submitter.get_input_dir() == job_dir
 
 
 def test_options_take_precedence_over_directives(sim, directives, job_dir):
