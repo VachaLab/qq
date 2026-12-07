@@ -44,7 +44,7 @@ class Archiver:
 
         Args:
             archive: Absolute path to the job's archive directory.
-            archive_format: Printf-style or regex pattern describing archived filenames.
+            archive_format: Printf-style pattern describing archived filenames.
             input_machine: The hostname from which the job was submitted.
             input_dir: The directory from which the job was submitted.
             batch_system: The batch system which manages the job.
@@ -85,17 +85,15 @@ class Archiver:
         Fetch files from the archive to job's working directory.
 
         This method retrieves files from the archive that match the
-        configured archive pattern. If a cycle number is provided, only
-        files corresponding to that cycle (for printf-style patterns) are
-        fetched. If no cycle is provided, all files matching the pattern
-        in the archive are fetched.
+        configured archive format. If a cycle number is provided, only
+        files corresponding to that cycle are fetched. If no cycle is provided,
+        all files matching the archive format are fetched.
 
         Files that were explicitly excluded via the `exclude` submission option are not fetched.
 
         Args:
             dir: The directory where files will be copied to.
-            cycle: The cycle number to filter files for.
-                Only relevant for printf-style patterns. If `None`, all
+            cycle: The cycle number to filter files for. If `None`, all
                 matching files are fetched. Defaults to `None`.
 
         Raises:
@@ -299,9 +297,10 @@ class Archiver:
             directory: Directory to search for files.
             host: Hostname if the directory is remote,
                 or None if it is available from the current machine.
-            pattern: A printf-style or regex pattern to match file stems.
-            cycle: Optional cycle number for printf-style patterns.
-                If provided, only files corresponding to that loop are returned.
+            pattern: A printf-style archive format, or a regex (used for job names)
+                to match file stems.
+            cycle: Optional cycle number. If provided, `pattern` must be an archive format,
+                and only files corresponding to that cycle are returned.
                 If `None`, all matching files are returned. Defaults to `None`.
             include_qq_files: Whether to include qq runtime files. Defaults to False.
 
@@ -314,19 +313,10 @@ class Archiver:
             files if they are the job's own standard output and standard error files,
             since other programs use these suffixes too.
         """
-        if cycle and is_printf_pattern(pattern):
-            try:
-                # try inserting the loop number into the printf pattern
-                regex = re.compile(f"{pattern % cycle}")
-            except Exception:
-                logger.debug(
-                    f"Ignoring loop number since the provided pattern ('{pattern}') does not support it."
-                )
-                regex = Archiver._prepare_regex_pattern(pattern)
+        if cycle is not None:
+            # archive formats are always printf-style patterns
+            regex = re.compile(pattern % cycle)
         else:
-            logger.debug(
-                f"Loop number not specified or the provided pattern ('{pattern}') does not support it."
-            )
             regex = Archiver._prepare_regex_pattern(pattern)
 
         logger.debug(f"Regex for matching: {regex}.")
