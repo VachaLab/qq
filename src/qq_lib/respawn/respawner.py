@@ -235,7 +235,7 @@ class Respawner(Operator):
 
         logger.warning(
             f"Working directory '{work_dir}' on '{main_node}' still exists and was not removed. "
-            "It may contain files that were not copied to the archive or directory. Check it and remove it manually."
+            "It may contain files that were not copied to the archive or input directory. Check it and remove it manually."
         )
 
     def _archive_runtime_files(self, informer: Informer) -> None:
