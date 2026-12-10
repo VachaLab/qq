@@ -29,6 +29,8 @@
 - The standard output and error files of a job are now always transferred back, even if they match an ignored path.
 - `SubmitterFactory` and `Submitter` in `qq_lib` now accept a script path relative to the current directory.
 - The warning about a qq directive specified multiple times in a script is no longer printed if the option is overridden on the command line.
+- `qq sync --archive` and `qq respawn` no longer retry failed file operations.
+- On IT4I and LUMI, a failure to move files into the archive is now reported as a regular error instead of an unexpected one.
 
 ### Internal changes
 
