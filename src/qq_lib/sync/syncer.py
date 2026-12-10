@@ -160,6 +160,8 @@ class Syncer(Navigator):
             excluded_files=info.excluded_files,
             ignored_files=info.ignored_files,
             runtime_files=[info.stdout_file, info.stderr_file],
+            # qq sync is run interactively, so the user can retry it if it fails
+            retry=False,
         )
 
         # ideally, we would use the list of included files that were actually copied

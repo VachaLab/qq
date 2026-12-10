@@ -259,6 +259,8 @@ class Respawner(Operator):
             batch_system=informer.batch_system,
             excluded_files=informer.info.excluded_files,
             ignored_files=informer.info.ignored_files,
+            # qq respawn is run interactively, so the user can retry it if it fails
+            retry=False,
         )
 
         logger.info(f"Archiving qq runtime files from cycle '{loop_info.current}'.")

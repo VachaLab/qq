@@ -155,7 +155,10 @@ class SlurmIT4I(Slurm):
         # always on shared storage
         _ = host
         for src, dst in zip(files, moved_files):
-            shutil.move(str(src), str(dst))
+            try:
+                shutil.move(str(src), str(dst))
+            except Exception as e:
+                raise QQError(f"Could not move file '{src}' to '{dst}': {e}") from e
 
     @classmethod
     def sync_with_exclusions(

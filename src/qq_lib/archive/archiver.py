@@ -38,6 +38,7 @@ class Archiver:
         excluded_files: list[PathPattern],
         ignored_files: list[PathPattern],
         runtime_files: list[str] | None = None,
+        retry: bool = True,
     ):
         """
         Initialize the Archiver.
@@ -54,6 +55,9 @@ class Archiver:
                 archived nor fetched from archive.
             runtime_files: Names of the job's standard output and standard error files.
                 These are qq runtime files and are never archived from the working directory.
+            retry: Whether failed operations should be retried. If False, every operation
+                is attempted only once. Used by interactive commands, where the user
+                can simply run the command again.
         """
         self._batch_system = batch_system
         self._archive = archive
@@ -63,6 +67,7 @@ class Archiver:
         self._excluded_files = excluded_files
         self._ignored_files = ignored_files
         self._runtime_files = set(runtime_files or [])
+        self._max_tries = CFG.archiver.retry_tries if retry else 1
 
     @property
     def archive(self) -> Path:
@@ -124,7 +129,7 @@ class Archiver:
             self._input_machine,
             socket.getfqdn(),
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -157,7 +162,7 @@ class Archiver:
         Retryer(
             self._remove_files,
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -226,7 +231,7 @@ class Archiver:
             host or socket.getfqdn(),
             archive_host,
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -278,7 +283,7 @@ class Archiver:
             self._input_machine,
             files,
             moved_files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -328,7 +333,7 @@ class Archiver:
                 self._batch_system.list_remote_dir,
                 host,
                 directory,
-                max_tries=CFG.archiver.retry_tries,
+                max_tries=self._max_tries,
                 wait_seconds=CFG.archiver.retry_wait,
             ).run()
         else:
@@ -396,7 +401,7 @@ class Archiver:
             host,
             self._input_machine,
             self._batch_system.expand_patterns,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -423,7 +428,7 @@ class Archiver:
             self._batch_system.expand_patterns,
             self._input_machine,
             [*self._ignored_files, *self._excluded_files],
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 

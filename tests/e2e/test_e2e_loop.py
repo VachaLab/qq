@@ -7,6 +7,8 @@ happens to the files of a cycle that fails or is killed under each combination o
 transfer and archive modes.
 """
 
+import shutil
+
 import pytest
 from qqjob import work_dir
 
@@ -216,6 +218,59 @@ def test_files_of_a_failed_cycle_are_archived_by_hand(sim, qq, script, job_dir):
         "job+0003.sh",
     ]
     # the runtime files of the failed cycle are archived like those of a finished one
+    assert "job0002.qqinfo" in _names(job_dir / "storage")
+    assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
+
+
+def test_archiving_by_hand_is_not_retried(sim, qq, script, job_dir):
+    script(job_dir, FAILING_CYCLE + "exit 3", "job-type loop", "loop-end 3")
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+    # a directory in the way of an archived file makes copying to the archive fail
+    obstacle = job_dir / "storage" / "job0003.dat"
+    obstacle.mkdir()
+    (obstacle / "keep").touch()
+
+    # qq sync is interactive: it does not wait and try again, the user does
+    failed = qq("sync", "--archive", cwd=job_dir)
+    (obstacle / "keep").unlink()
+    obstacle.rmdir()
+    synced = qq("sync", "--archive", cwd=job_dir)
+
+    assert failed.exit_code == 91
+    assert failed.says("Could not rsync files")
+    assert not failed.says("Attempting again")
+    assert not failed.says("This was attempt")
+    assert synced.exit_code == 0
+    assert (job_dir / "out2.txt").read_text() == "2\n"
+    assert "job0003.dat" in _names(job_dir / "storage")
+
+
+def test_respawning_is_not_retried(sim, qq, script, job_dir):
+    script(job_dir, FAILING_CYCLE + "exit 3", "job-type loop", "loop-end 3")
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+    # the results of the failed cycle are kept, so the job can continue with the next cycle
+    assert qq("sync", "--archive", cwd=job_dir).exit_code == 0
+    # the runtime files of the failed cycle cannot be moved to the archive:
+    # neither on shared storage, where a directory is in the way, nor over ssh (PBS)
+    obstacle = job_dir / "storage" / "job0002.qqinfo"
+    obstacle.mkdir()
+    (obstacle / "job+0002.qqinfo").touch()
+    sim.fail("ssh", times=100, stderr="connection lost")
+
+    # qq respawn is interactive: it does not wait and try again, the user does
+    failed = qq("respawn", "--force-continue", cwd=job_dir)
+    sim.clear_failures("ssh")
+    shutil.rmtree(obstacle)
+    respawned = qq("respawn", "--force-continue", cwd=job_dir)
+    sim.wait_until_idle()
+
+    assert failed.exit_code == 91
+    assert failed.says("Could not move")
+    assert not failed.says("Attempting again")
+    assert not failed.says("This was attempt")
+    assert respawned.exit_code == 0
     assert "job0002.qqinfo" in _names(job_dir / "storage")
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
 

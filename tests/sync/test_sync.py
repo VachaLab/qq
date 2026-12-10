@@ -88,6 +88,52 @@ def test_files_of_a_failed_loop_job_are_archived(
     assert (job_dir / "log.txt").is_file() == fetched
 
 
+def test_failed_archiving_is_not_retried(sim, qq, job_dir):
+    write_script(
+        job_dir,
+        "echo next > $QQ_ARCHIVE_NEXT.dat; echo log > log.txt; exit 1",
+        "queue cpu",
+        "ncpus 1",
+        "job-type loop",
+        "loop-end 3",
+    )
+    job_id = submitted_id(qq("submit", "job.sh", cwd=job_dir))
+    sim.wait_for(job_id, "F")
+    # a file in place of the archive directory makes copying to the archive fail
+    (job_dir / "storage").rmdir()
+    (job_dir / "storage").write_text("not a directory")
+
+    failed = qq("sync", "--archive", cwd=job_dir)
+
+    # qq sync is interactive, so it fails right away and the user can run it again
+    assert failed.exit_code == CFG.exit_codes.default
+    assert failed.logged("Could not rsync files", "ERROR")
+    assert not failed.logged("Attempting again")
+    assert not failed.logged("This was attempt")
+    assert not (job_dir / "log.txt").exists()
+
+    (job_dir / "storage").unlink()
+    repeated = qq("sync", "--archive", cwd=job_dir)
+
+    assert repeated.exit_code == 0
+    assert (job_dir / "storage" / "job0002.dat").is_file()
+    assert (job_dir / "log.txt").is_file()
+
+
+def test_failed_fetching_is_not_retried(sim, qq, job_dir):
+    _job_with_results(sim, qq, job_dir, "failed")
+    # a non-empty directory in place of a fetched file makes fetching fail
+    (job_dir / "a.txt").mkdir()
+    (job_dir / "a.txt" / "keep").touch()
+
+    failed = qq("sync", cwd=job_dir)
+
+    assert failed.exit_code == CFG.exit_codes.default
+    assert failed.logged("Could not rsync files", "ERROR")
+    assert not failed.logged("Attempting again")
+    assert not failed.logged("This was attempt")
+
+
 @pytest.mark.parametrize(
     ("setup", "args", "message"),
     [

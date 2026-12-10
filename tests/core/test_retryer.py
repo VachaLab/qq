@@ -48,3 +48,14 @@ def test_last_error_is_raised_after_the_last_try():
         Retryer(function, max_tries=3, wait_seconds=0).run()
 
     assert function.calls == 3
+
+
+def test_single_try_raises_the_original_error(qq_log):
+    function = Flaky(failures=1)
+
+    with pytest.raises(OSError) as error:
+        Retryer(function, max_tries=1, wait_seconds=10).run()
+
+    assert str(error.value) == "failure 1"
+    assert function.calls == 1
+    assert not [r for r in qq_log.records if r.levelname == "WARNING"]

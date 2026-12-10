@@ -193,6 +193,10 @@ def test_remote_files_are_accessed_directly(files):
             lambda d: SlurmIT4I.move_remote_files(HOST, [d / "a.txt"], []),
             "must have the same length",
         ),
+        (
+            lambda d: SlurmIT4I.move_remote_files(HOST, [d / "missing"], [d / "moved"]),
+            "Could not move file",
+        ),
     ],
 )
 def test_failed_remote_operations(files, operation, message):

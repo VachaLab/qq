@@ -1,6 +1,8 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import shutil
+
 import pytest
 from qqjob import (
     files,
@@ -161,6 +163,37 @@ def test_loop_job_continues_with_the_next_cycle(sim, qq, job_dir):
     assert result.exit_code == 0
     assert sim.job(_respawned_id(result)).name == "job+0002.sh"
     # the runtime files of cycle 1 are archived like after a normal cycle
+    assert "storage/job0001.qqinfo" in files(job_dir)
+
+
+def test_failed_archiving_of_runtime_files_is_not_retried(sim, qq, job_dir):
+    _loop_job_whose_resubmission_failed(sim, qq, job_dir, loop_end=3)
+    # moving the info file on shared storage fails because the target already exists,
+    # and so does the fallback over ssh
+    obstacle = job_dir / "storage" / "job0001.qqinfo"
+    obstacle.mkdir()
+    (obstacle / "job+0001.qqinfo").touch()
+    sim.fail("ssh", times=100, stderr="connection lost")
+    ssh_calls = len(sim.calls("ssh"))
+
+    failed = qq("respawn", "--force-continue", cwd=job_dir)
+
+    # qq respawn is interactive, so it fails right away and the user can run it again
+    assert failed.exit_code == CFG.exit_codes.default
+    assert not failed.logged("Attempting again")
+    assert not failed.logged("This was attempt")
+    assert failed.logged("connection lost", "ERROR")
+    assert len(sim.jobs()) == 1
+    # the runtime files were moved over ssh only once
+    moves = [c for c in sim.calls("ssh")[ssh_calls:] if c[-1].startswith("mv ")]
+    assert len(moves) == 1
+
+    sim.clear_failures("ssh")
+    shutil.rmtree(obstacle)
+    repeated = qq("respawn", "--force-continue", cwd=job_dir)
+
+    assert repeated.exit_code == 0
+    assert sim.job(_respawned_id(repeated)).name == "job+0002.sh"
     assert "storage/job0001.qqinfo" in files(job_dir)
 
 
