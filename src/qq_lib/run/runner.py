@@ -120,6 +120,7 @@ class Runner:
             f"[qq-{self._batch_system!s} v{qq_lib.__version__}] Initializing "
             f"job '{self._informer.info.job_id}' on host '{socket.getfqdn()}'."
         )
+        logger.info(f"Running with qq from '{_qq_location()}'.")
         self._warn_if_submitted_with_newer_version()
 
         # get input directory
@@ -984,3 +985,17 @@ def log_fatal_error_and_exit(exception: BaseException) -> NoReturn:
 
     logger.critical(exception, stack_info=True)
     sys.exit(CFG.exit_codes.unexpected_error)
+
+
+def _qq_location() -> str:
+    """
+    Return the location of the qq this job runs with.
+
+    For the qq executable built by PyInstaller, this is the executable itself, with
+    all links resolved. It is the path qq reads its files from while the job runs,
+    so it shows which installed version of qq runs the job. When qq is run from its
+    source code, this is the directory of `qq_lib`.
+    """
+    if getattr(sys, "frozen", False):
+        return sys.executable
+    return str(Path(qq_lib.__file__).parent)

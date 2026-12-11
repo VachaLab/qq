@@ -219,6 +219,34 @@ class Installation:
         launcher.write_text(QQ_FROM_SHELL.format(tools=tools))
         launcher.chmod(0o755)
 
+    def executable(self, version: str, legacy: bool = False) -> Path:
+        """
+        The qq executable a job runs with when started with this version current:
+        the copy on the scratch if qq is shared, the installation in the home otherwise.
+        """
+        if self.shared:
+            directory = (
+                self.scratch / "qq"
+                if legacy
+                else self.scratch / ".qq" / "versions" / version
+            )
+        else:
+            directory = (
+                self.sim.home / ".qq" / "qq"
+                if legacy
+                else self.sim.home / ".qq" / "versions" / version
+            )
+        return (directory / "qq").resolve()
+
+
+def log_of(directory: Path, job_id: str) -> str:
+    """The qq log of the job with the given ID, found among the files of the jobs."""
+    for path in directory.rglob("*.qqout"):
+        text = path.read_text(errors="replace")
+        if f"Initializing job '{job_id}'" in text:
+            return text
+    raise AssertionError(f"no log of job '{job_id}' in {directory}")
+
 
 @pytest.fixture
 def installation(sim, tmp_path, releases) -> Installation:
@@ -279,8 +307,11 @@ def _job_through_update(sim, qq, script, job_dir, installation, update, ending):
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == [state]
     if exit_code is not None:
         assert sim.job(job_id).returncode == exit_code
-    # the job was run by the old version from start to end
+    # the job was run by the old version from start to end, from its own directory
     assert f"v{old}] Initializing" in logs(job_dir)
+    before, _ = UPDATES[update]
+    executable = installation.executable(old, legacy=before[-1][1])
+    assert f"Running with qq from '{executable}'." in log_of(job_dir, job_id)
     if new != old:
         assert f"v{new}] Initializing" not in logs(job_dir)
 
@@ -338,3 +369,9 @@ def test_loop_job_continues_with_the_new_version(
     log = logs(job_dir)
     assert f"v{old}] Initializing job '{jobs[0].id}'" in log
     assert f"v{new}] Initializing job '{jobs[1].id}'" in log
+    # each cycle runs from the directory of its version, never through ~/.qq/current
+    before, _ = UPDATES[update]
+    old_executable = installation.executable(old, legacy=before[-1][1])
+    new_executable = installation.executable(new)
+    assert f"Running with qq from '{old_executable}'." in log_of(job_dir, jobs[0].id)
+    assert f"Running with qq from '{new_executable}'." in log_of(job_dir, jobs[1].id)

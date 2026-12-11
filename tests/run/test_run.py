@@ -10,6 +10,7 @@ import yaml
 from qqjob import files, info, job_env, submitted_id, write_script
 from qqsim import default_pbs_cluster, default_slurm_cluster
 
+import qq_lib
 from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.core.config import CFG
 from qq_lib.properties.states import NaiveState
@@ -58,7 +59,10 @@ def test_successful_job_on_scratch(sim, qq, job_dir):
     assert (job_dir / "result.txt").read_text() == "result\n"
     assert (job_dir / "job.out").read_text() == "out\n"
     assert (job_dir / "job.err").read_text() == "err\n"
-    assert "Job completed with an exit code of 0" in (job_dir / "job.qqout").read_text()
+    qqout = (job_dir / "job.qqout").read_text()
+    assert "Job completed with an exit code of 0" in qqout
+    # qq runs from its source code in the tests
+    assert f"Running with qq from '{Path(qq_lib.__file__).parent}'." in qqout
     assert job_info.work_dir is not None
     assert job_info.work_dir != job_dir
     assert not job_info.work_dir.exists()
