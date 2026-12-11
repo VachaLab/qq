@@ -1,3 +1,11 @@
+## Version 0.15.1
+
+- qq is now installed into `~/.qq/versions/<version>` and used through the link `~/.qq/current` instead of the directory `~/.qq/qq`. If you run qq or the qq scripts using their full path (e.g. in a cron job), use `~/.qq/current` instead. `~/.qq/qq` is removed by a later update of qq, at the earliest 35 days after updating to this version.
+
+### Bug fixes
+
+- Fixed a regression in qq v0.15.0 that could crash running jobs when qq was updated. Each version of qq is now installed into its own directory and removed 35 days after it was replaced.
+
 ## Version 0.15.0
 
 - **BREAKING CHANGE:** As announced in qq v0.14, archive formats now MUST be printf-style patterns.
@@ -47,7 +55,7 @@
 ### New features
 
 - Added the `-r`/`--recursive` option to `qq clear`, `qq go`, `qq info`, `qq kill`, `qq respawn`, `qq sync`, and `qq wipe`. With this option, the command also searches all subdirectories of the directories given with `-d`, or of the current directory if neither `-d` nor a job ID is given.
-  - Subdirectories of a directory containing a qq job are not searched. Nesting qq jobs is not recommended, and skipping such subdirectories prevents reading archived info files of loop jobs.
+    - Subdirectories of a directory containing a qq job are not searched. Nesting qq jobs is not recommended, and skipping such subdirectories prevents reading archived info files of loop jobs.
 - `qq respawn` can now continue a loop job with the next cycle if the archive already contains files for it (for example, when only the submission of the next cycle failed). The user is asked whether to continue or to rerun the failed cycle. Use `--force-continue` or `--force-rerun` to choose without being asked.
 - Added the `--archive` option to `qq sync`. For failed or killed loop jobs, it copies files matching the archive format to the archive and fetches the remaining files to the input directory, as qq does after a successfully finished cycle.
 - qq now warns if a qq directive is specified multiple times in a script. The last value is used.
@@ -120,8 +128,8 @@
 ### New environment variables for loop jobs
 
 - Loop jobs now expose three additional environment variables:
-  - `QQ_LOOP_NEXT`, which specifies the index of the next loop cycle.
-  - `QQ_ARCHIVE_CURRENT` and `QQ_ARCHIVE_NEXT`, which specify strings expected in files archived by qq for the current and the next loop cycles, respectively. If the archive format is not a printf pattern, the values of these variables are empty strings.
+    - `QQ_LOOP_NEXT`, which specifies the index of the next loop cycle.
+    - `QQ_ARCHIVE_CURRENT` and `QQ_ARCHIVE_NEXT`, which specify strings expected in files archived by qq for the current and the next loop cycles, respectively. If the archive format is not a printf pattern, the values of these variables are empty strings.
 
 ### `--include` and `--exclude` revisited
 

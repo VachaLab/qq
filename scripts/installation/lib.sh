@@ -18,7 +18,35 @@
 #
 # Testing hooks (environment variables):
 #   QQ_RELEASE_BASE_URL  where to download the release from
-#   QQ_SCRATCH_DIR       scratch directory to copy the shared qq into
+#   QQ_SCRATCH_DIR       scratch directory of the user, into which the shared qq is copied
+#
+# Updating qq while jobs are running
+# ----------------------------------
+# Updating qq must never break a job that is running. A running qq does not have
+# all of its code in memory: it reads its files again whenever it needs a module it
+# has not used yet, from the path it was started from. If the files at that path
+# are replaced, the job crashes. Therefore an installed version of qq is never
+# changed, moved or removed while a job may still be using it:
+#
+#   ~/.qq/versions/<version>/   every version is installed into its own directory,
+#                               which is never changed afterwards
+#   ~/.qq/current               link to the version used by new shells and new jobs;
+#                               it is switched in one step once the new version is
+#                               completely copied
+#
+# A job keeps the version it was started with, even after the link is switched.
+# When a version stops being the current one, the installer puts a file REPLACED
+# into its directory. A later installation removes the directory once REPLACED is
+# older than QQ_KEEP_DAYS days, which is longer than any job can run. The directory
+# ~/.qq/qq used by qq v0.14 and v0.15 and the directory ~/qq used by older versions
+# are kept and removed in the same way.
+#
+# On Metacentrum, every shell copies the current version of qq to the scratch
+# directory of its machine, into <scratch>/.qq/versions/<version>, again never
+# changing a copy once it exists. The file <scratch>/.qq/versions/.current records
+# since when the machine uses the current version. Once it is older than
+# QQ_KEEP_DAYS days, the copies of other versions are removed, including the copy
+# <scratch>/qq made by qq v0.14 and v0.15.
 
 # shellcheck shell=bash
 
@@ -26,8 +54,12 @@ QQ_RELEASE_BASE_URL="${QQ_RELEASE_BASE_URL:-https://github.com/VachaLab/qq/relea
 if [ -z "${QQ_SCRATCH_DIR:-}" ]; then
     # USER is expanded when a shell starts, on the machine it starts on
     # shellcheck disable=SC2016
-    QQ_SCRATCH_DIR='/scratch/${USER}/qq'
+    QQ_SCRATCH_DIR='/scratch/${USER}'
 fi
+
+# number of days a replaced version of qq is kept, so that jobs running with it can finish
+QQ_KEEP_DAYS=35
+QQ_KEEP_MINUTES=$((QQ_KEEP_DAYS * 24 * 60))
 
 QQ_BLOCK_START="# >>> This block is managed by qq >>>"
 QQ_BLOCK_END="# <<< This block is managed by qq <<<"
@@ -152,25 +184,112 @@ qq_download_release() {
     printf '%s\n' "$bundle"
 }
 
-# install the qq bundle into a directory
-# the old version is replaced only after the new one has been fully copied
-qq_install_bundle() {
-    local source="$1" dest="$2"
+# print the qq installation used by new shells before this installation, if there is one
+# (the current version, or ~/.qq/qq of qq v0.14 and v0.15)
+qq_previous_bundle() {
+    local qq_dir="$1" env="${1}/env.bash"
+    [ -f "$env" ] || return 0
+    if grep -qF "${qq_dir}/current" "$env"; then
+        if qq_is_bundle "${qq_dir}/current"; then
+            readlink -f "${qq_dir}/current"
+        fi
+    elif grep -qF "${qq_dir}/qq" "$env" && qq_is_bundle "${qq_dir}/qq"; then
+        printf '%s\n' "${qq_dir}/qq"
+    fi
+    return 0
+}
 
-    if qq_is_bundle "$dest" && [ "$(cat "${dest}/VERSION")" = "$QQ_VERSION" ]; then
+# mark a qq installation as no longer used by new shells
+# the age of the file decides when the installation is removed; its content is only informative
+qq_mark_replaced() {
+    date '+%Y-%m-%d %H:%M:%S' >"$1/REPLACED" || qq_warn "Could not mark $1 as replaced."
+}
+
+# install qq into its own version directory and make it the current version
+# a version directory is never changed once it exists, so jobs running with any
+# installed version are not affected
+qq_install_version() {
+    local source="$1" qq_dir="$2"
+    local versions="${qq_dir}/versions"
+    local dest="${versions}/${QQ_VERSION}"
+    local previous
+
+    mkdir -p "$versions"
+    # has to be found out before the shell configuration is rewritten
+    previous="$(qq_previous_bundle "$qq_dir")"
+
+    if qq_is_bundle "$dest"; then
         qq_info "qq ${QQ_VERSION} is already installed in ${dest}."
-        return 0
+    else
+        # a directory without a complete qq cannot be in use by a job
+        rm -rf "$dest"
+        local new="${versions}/.new-${QQ_VERSION}-$$"
+        rm -rf "$new"
+        cp -R "$source" "$new"
+        mv -T "$new" "$dest"
+        qq_info "Installed qq ${QQ_VERSION} into ${dest}."
+    fi
+    # the version may have been replaced before and is now used again
+    rm -f "${dest}/REPLACED"
+
+    if [ -n "$previous" ] && ! [ "$previous" -ef "$dest" ]; then
+        qq_mark_replaced "$previous"
     fi
 
-    mkdir -p "$(dirname "$dest")"
-    rm -rf "${dest}.new" "${dest}.old"
-    cp -R "$source" "${dest}.new"
-    if [ -e "$dest" ]; then
-        mv "$dest" "${dest}.old"
+    # switch the link in one step, so that it always points to a complete version
+    local link="${qq_dir}/.current-$$"
+    rm -f "$link"
+    ln -s "versions/${QQ_VERSION}" "$link"
+    mv -T "$link" "${qq_dir}/current"
+}
+
+# remove a directory; it is renamed first, so that an interrupted removal
+# never leaves behind a partial directory under the original name
+qq_remove_dir() {
+    local dir="$1" trash
+    trash="$(dirname "$dir")/.delete-$(basename "$dir")-$$"
+    mv -T "$dir" "$trash"
+    rm -rf "$trash"
+}
+
+# remove the qq installations of a home directory that were replaced more than
+# QQ_KEEP_DAYS days ago; installations not marked as replaced yet are marked now
+# arguments: home directory, current version directory (empty if the home has none)
+qq_remove_old_versions() {
+    local home="$1" current="$2" qq_dir="${1}/.qq" dir version
+
+    for dir in "${qq_dir}"/versions/* "${qq_dir}/qq" "${home}/qq"; do
+        [ -e "$dir" ] || continue
+        if ! qq_is_bundle "$dir"; then
+            if [ "$dir" = "${home}/qq" ]; then
+                qq_warn "${dir} does not look like a qq installation. Leaving it in place."
+            fi
+            continue
+        fi
+        if [ -n "$current" ] && [ "$dir" -ef "$current" ]; then
+            continue
+        fi
+        if [ ! -f "${dir}/REPLACED" ]; then
+            qq_mark_replaced "$dir"
+        elif [ -n "$(find "${dir}/REPLACED" -mmin "+${QQ_KEEP_MINUTES}")" ]; then
+            version="$(cat "${dir}/VERSION")"
+            qq_remove_dir "$dir"
+            qq_info "Removed qq ${version} from ${dir}, which was replaced more than ${QQ_KEEP_DAYS} days ago."
+        fi
+    done
+
+    # leftovers of interrupted installations: directories being removed can always go,
+    # copies and links only after a day, since another installation may be making them now
+    if [ -d "${qq_dir}/versions" ]; then
+        find "${qq_dir}/versions" -mindepth 1 -maxdepth 1 -name '.delete-*' -exec rm -rf {} +
+        find "${qq_dir}/versions" -mindepth 1 -maxdepth 1 -name '.new-*' -mmin +1440 \
+            -exec rm -rf {} +
     fi
-    mv "${dest}.new" "$dest"
-    rm -rf "${dest}.old"
-    qq_info "Installed qq ${QQ_VERSION} into ${dest}."
+    if [ -d "$qq_dir" ]; then
+        find "$qq_dir" -mindepth 1 -maxdepth 1 -name '.delete-*' -exec rm -rf {} +
+        find "$qq_dir" -mindepth 1 -maxdepth 1 -name '.current-*' -mmin +1440 -exec rm -f {} +
+    fi
+    find "$home" -mindepth 1 -maxdepth 1 -name '.delete-qq-*' -exec rm -rf {} +
 }
 
 # ---------------------------------------------------------------------------
@@ -186,21 +305,36 @@ qq_path_dirs() {
 }
 
 # print the shell code that puts qq on PATH
-# arguments: bundle directory, "true" to copy qq to the scratch directory
+# arguments: qq directory (~/.qq holding the versions), "true" to copy qq to the scratch directory
 qq_env_path_posix() {
-    local bundle="$1" scratch="$2" dir
+    local qq_dir="$1" scratch="$2" dir
     while IFS= read -r dir; do
         cat <<EOF
 if [[ ":\${PATH}:" != *":${dir}:"* ]]; then
     export PATH="\${PATH}:${dir}"
 fi
 EOF
-    done < <(qq_path_dirs "$bundle")
+    done < <(qq_path_dirs "${qq_dir}/current")
     if [ "$scratch" = true ]; then
+        local copies="${QQ_SCRATCH_DIR}/.qq/versions"
+        local copy="${copies}/${QQ_VERSION}"
+        local source="${qq_dir}/versions/${QQ_VERSION}"
         cat <<EOF
 
 # Copy qq to the scratch directory of this machine, where it starts faster.
-if [ -d "${bundle}" ] && rsync -a --delete --quiet "${bundle}/" "${QQ_SCRATCH_DIR}/" 2>/dev/null; then
+# Every version gets its own copy, which is never changed afterwards, so that
+# updating qq does not affect jobs running with an older version.
+# The scratch directory of the user is not created if it does not exist.
+if [ ! -d "${copy}" ] && [ -d "${source}" ] && [ -d "${QQ_SCRATCH_DIR}" ] &&
+    mkdir -p "${copies}" 2>/dev/null; then
+    __qq_new="${copies}/.new-${QQ_VERSION}-\${HOSTNAME:-\${HOST:-}}-\$\$"
+    if cp -R "${source}" "\${__qq_new}" 2>/dev/null; then
+        mv -T "\${__qq_new}" "${copy}" 2>/dev/null
+    fi
+    rm -rf "\${__qq_new}"
+    unset __qq_new
+fi
+if [ -x "${copy}/qq" ]; then
 EOF
         while IFS= read -r dir; do
             cat <<EOF
@@ -208,8 +342,24 @@ EOF
         export PATH="${dir}:\${PATH}"
     fi
 EOF
-        done < <(qq_path_dirs "$QQ_SCRATCH_DIR")
-        echo "fi"
+        done < <(qq_path_dirs "$copy")
+        cat <<EOF
+    # remember since when this machine uses this version
+    if [ "\$(cat "${copies}/.current" 2>/dev/null)" != "${QQ_VERSION}" ]; then
+        printf '%s\\n' "${QQ_VERSION}" >"${copies}/.current" 2>/dev/null
+    fi
+    # remove the copies of other versions once no job can be running with them anymore
+    if [ -n "\$(find "${copies}/.current" -mmin +${QQ_KEEP_MINUTES} 2>/dev/null)" ]; then
+        find "${copies}" -mindepth 1 -maxdepth 1 ! -name .current ! -name "${QQ_VERSION}" \\
+            ! -name '.new-*' -exec rm -rf {} + 2>/dev/null
+        find "${copies}" -mindepth 1 -maxdepth 1 -name '.new-*' -mmin +1440 \\
+            -exec rm -rf {} + 2>/dev/null
+        if [ -f "${QQ_SCRATCH_DIR}/qq/VERSION" ] && [ -d "${QQ_SCRATCH_DIR}/qq/_internal" ]; then
+            rm -rf "${QQ_SCRATCH_DIR}/qq"
+        fi
+    fi
+fi
+EOF
     fi
 }
 
@@ -247,10 +397,10 @@ EOF
 }
 
 qq_write_env_bash() {
-    local file="$1" bundle="$2" scratch="$3"
+    local file="$1" qq_dir="$2" scratch="$3"
     {
         qq_env_header
-        qq_env_path_posix "$bundle" "$scratch"
+        qq_env_path_posix "$qq_dir" "$scratch"
         echo
         qq_env_function_posix
         cat <<'EOF'
@@ -266,19 +416,19 @@ EOF
 # write the file loaded by every zsh, including non-interactive shells
 # started by SSH; it only puts qq on PATH
 qq_write_path_zsh() {
-    local file="$1" bundle="$2"
+    local file="$1" qq_dir="$2"
     {
         echo "# This file is managed by the qq installer (qq ${QQ_VERSION}). Do not edit it."
         echo
-        qq_env_path_posix "$bundle" false
+        qq_env_path_posix "$qq_dir" false
     } >"$file"
 }
 
 qq_write_env_zsh() {
-    local file="$1" bundle="$2" scratch="$3"
+    local file="$1" qq_dir="$2" scratch="$3"
     {
         qq_env_header
-        qq_env_path_posix "$bundle" "$scratch"
+        qq_env_path_posix "$qq_dir" "$scratch"
         echo
         qq_env_function_posix
         cat <<'EOF'
@@ -293,7 +443,7 @@ EOF
 }
 
 qq_write_env_fish() {
-    local file="$1" bundle="$2" scratch="$3"
+    local file="$1" qq_dir="$2" scratch="$3"
     mkdir -p "$(dirname "$file")"
     {
         echo "# This file is managed by the qq installer (qq ${QQ_VERSION}). Do not edit it."
@@ -305,14 +455,28 @@ if not contains -- "${dir}" \$PATH
     set -gx PATH \$PATH "${dir}"
 end
 EOF
-        done < <(qq_path_dirs "$bundle")
+        done < <(qq_path_dirs "${qq_dir}/current")
         if [ "$scratch" = true ]; then
             # fish does not understand the ${USER} syntax
             local scratch_dir="${QQ_SCRATCH_DIR//\$\{USER\}/\$USER}"
+            local copies="${scratch_dir}/.qq/versions"
+            local copy="${copies}/${QQ_VERSION}"
+            local source="${qq_dir}/versions/${QQ_VERSION}"
             cat <<EOF
 
 # Copy qq to the scratch directory of this machine, where it starts faster.
-if test -d "${bundle}"; and rsync -a --delete --quiet "${bundle}/" "${scratch_dir}/" 2>/dev/null
+# Every version gets its own copy, which is never changed afterwards, so that
+# updating qq does not affect jobs running with an older version.
+# The scratch directory of the user is not created if it does not exist.
+if not test -d "${copy}"; and test -d "${source}"; and test -d "${scratch_dir}"; \\
+    and mkdir -p "${copies}" 2>/dev/null
+    set -l __qq_new "${copies}/.new-${QQ_VERSION}-\$hostname-\$fish_pid"
+    if cp -R "${source}" "\$__qq_new" 2>/dev/null
+        mv -T "\$__qq_new" "${copy}" 2>/dev/null
+    end
+    rm -rf "\$__qq_new"
+end
+if test -x "${copy}/qq"
 EOF
             while IFS= read -r dir; do
                 cat <<EOF
@@ -320,8 +484,25 @@ EOF
         set -gx PATH "${dir}" \$PATH
     end
 EOF
-            done < <(qq_path_dirs "$scratch_dir")
-            echo "end"
+            done < <(qq_path_dirs "$copy")
+            cat <<EOF
+    # remember since when this machine uses this version
+    if not string match -q -- "${QQ_VERSION}" (cat "${copies}/.current" 2>/dev/null)
+        printf '%s\\n' "${QQ_VERSION}" >"${copies}/.current" 2>/dev/null
+    end
+    # remove the copies of other versions once no job can be running with them anymore
+    set -l __qq_old (find "${copies}/.current" -mmin +${QQ_KEEP_MINUTES} 2>/dev/null)
+    if test (count \$__qq_old) -gt 0
+        find "${copies}" -mindepth 1 -maxdepth 1 ! -name .current ! -name "${QQ_VERSION}" \\
+            ! -name '.new-*' -exec rm -rf '{}' + 2>/dev/null
+        find "${copies}" -mindepth 1 -maxdepth 1 -name '.new-*' -mmin +1440 \\
+            -exec rm -rf '{}' + 2>/dev/null
+        if test -f "${scratch_dir}/qq/VERSION"; and test -d "${scratch_dir}/qq/_internal"
+            rm -rf "${scratch_dir}/qq"
+        end
+    end
+end
+EOF
         fi
         cat <<EOF
 
@@ -415,12 +596,14 @@ qq_block() {
 }
 
 # make all shells of a home directory load qq
+# arguments: home directory, qq directory holding the versions (in another home
+# if the bundle is shared), "true" to copy qq to the scratch directory
 qq_configure_shells() {
-    local home="$1" bundle="$2" scratch="$3"
+    local home="$1" bundle_dir="$2" scratch="$3"
     local qq_dir="${home}/.qq"
 
     mkdir -p "$qq_dir"
-    qq_write_env_bash "${qq_dir}/env.bash" "$bundle" "$scratch"
+    qq_write_env_bash "${qq_dir}/env.bash" "$bundle_dir" "$scratch"
 
     # shellcheck disable=SC2016
     local load_bash='if [ -f "$HOME/.qq/env.bash" ]; then . "$HOME/.qq/env.bash"; fi'
@@ -442,8 +625,8 @@ qq_configure_shells() {
     done
 
     if [ "$QQ_WITH_ZSH" = true ]; then
-        qq_write_path_zsh "${qq_dir}/path.zsh" "$bundle"
-        qq_write_env_zsh "${qq_dir}/env.zsh" "$bundle" "$scratch"
+        qq_write_path_zsh "${qq_dir}/path.zsh" "$bundle_dir"
+        qq_write_env_zsh "${qq_dir}/env.zsh" "$bundle_dir" "$scratch"
         # .zshenv is read by every zsh, including commands run over SSH; the
         # block goes to the end so that the user's own PATH settings do not remove qq
         # shellcheck disable=SC2016
@@ -457,7 +640,7 @@ qq_configure_shells() {
     fi
 
     if [ "$QQ_WITH_FISH" = true ]; then
-        qq_write_env_fish "${home}/.config/fish/conf.d/qq.fish" "$bundle" "$scratch"
+        qq_write_env_fish "${home}/.config/fish/conf.d/qq.fish" "$bundle_dir" "$scratch"
     fi
 
     local shells="bash"
@@ -676,25 +859,27 @@ qq_print_summary() {
 # Entry points
 # ---------------------------------------------------------------------------
 
-# istall qq into one home directory and check it; run in a subshell
+# install qq into one home directory and check it; run in a subshell
 qq_install_home() {
-    local home="$1" source_bundle="$2" bundle
+    local home="$1" source_bundle="$2" bundle_dir current=""
     qq_info "Setting up ${home}..."
 
     if [ "$QQ_SHARED_BUNDLE" = true ]; then
-        bundle="${QQ_MAIN_HOME}/.qq/qq"
+        bundle_dir="${QQ_MAIN_HOME}/.qq"
         if [ "$home" = "$QQ_MAIN_HOME" ]; then
-            qq_install_bundle "$source_bundle" "$bundle"
+            qq_install_version "$source_bundle" "$bundle_dir"
+            current="${bundle_dir}/versions/${QQ_VERSION}"
         fi
     else
-        bundle="${home}/.qq/qq"
-        qq_install_bundle "$source_bundle" "$bundle"
+        bundle_dir="${home}/.qq"
+        qq_install_version "$source_bundle" "$bundle_dir"
+        current="${bundle_dir}/versions/${QQ_VERSION}"
     fi
 
-    qq_configure_shells "$home" "$bundle" "$QQ_SHARED_BUNDLE"
+    qq_configure_shells "$home" "$bundle_dir" "$QQ_SHARED_BUNDLE"
 
-    if qq_check_home "$home" "$bundle"; then
-        qq_remove_legacy "$home"
+    if qq_check_home "$home" "${bundle_dir}/versions/${QQ_VERSION}"; then
+        qq_remove_old_versions "$home" "$current"
     else
         qq_error "qq is not available in all shells of ${home}. See the summary below."
         return 1
@@ -764,6 +949,8 @@ qq_uninstall() {
     qq_parse_args uninstall "$@"
     qq_setup_tmp
 
+    qq_warn "All installed versions of qq are removed. Jobs that are still running with qq will fail."
+
     local failed=false home status homes
     # the installer may itself be read from the standard input, so nothing may read it
     mapfile -t homes < <(qq_unique_homes)
@@ -793,9 +980,14 @@ qq_uninstall() {
         # only the scratch directory of this machine can be reached
         local scratch
         scratch="$(eval "printf '%s' \"${QQ_SCRATCH_DIR}\"")"
-        if qq_is_bundle "$scratch"; then
-            rm -rf "$scratch"
-            qq_info "Removed ${scratch}. Copies on the scratch of other machines are no longer used."
+        if [ -d "${scratch}/.qq" ]; then
+            rm -rf "${scratch}/.qq"
+            qq_info "Removed ${scratch}/.qq. Copies on the scratch of other machines are no longer used."
+        fi
+        # the copy made by qq v0.14 and v0.15
+        if qq_is_bundle "${scratch}/qq"; then
+            rm -rf "${scratch}/qq"
+            qq_info "Removed ${scratch}/qq."
         fi
     fi
 

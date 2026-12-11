@@ -49,7 +49,9 @@ def _strip_leading_comments(text: str) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def build_script(config: Path, action: Action, version: str) -> str:
+def build_script(
+    config: Path, action: Action, version: str, library: Path = LIBRARY
+) -> str:
     """
     Build the content of an installer or uninstaller.
 
@@ -57,6 +59,7 @@ def build_script(config: Path, action: Action, version: str) -> str:
         config: Path to the cluster configuration.
         action: Whether the script installs or uninstalls qq.
         version: qq version to install, without the leading `v`.
+        library: Shared logic of the scripts. Defaults to `lib.sh`.
 
     Returns:
         Content of the script.
@@ -92,7 +95,7 @@ def build_script(config: Path, action: Action, version: str) -> str:
     parts = [
         header,
         config.read_text().strip() + "\n",
-        _strip_leading_comments(LIBRARY.read_text()),
+        _strip_leading_comments(library.read_text()),
         f'qq_{action} "$@"\n',
     ]
     return "\n".join(parts)
