@@ -94,6 +94,19 @@ def reset_process_state():
     _reset_process_state()
 
 
+@pytest.fixture(autouse=True)
+def empty_scratch():
+    """
+    Start each test with empty scratch storages of IT4I and LUMI.
+
+    The scratch roots are shared by all tests of this process, but the simulated batch
+    system numbers the jobs of each test from 1, and a working directory is named after
+    its job. A test could therefore get the working directory another test left behind
+    (e.g. one that never transfers its files), containing the files of the other job.
+    """
+    shutil.rmtree(SCRATCH_ROOT, ignore_errors=True)
+
+
 @pytest.fixture
 def qq_log(caplog: pytest.LogCaptureFixture):
     """

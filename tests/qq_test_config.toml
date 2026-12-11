@@ -12,7 +12,9 @@ rsync = 2
 submit = 2
 
 [runner]
-retry_wait = 0
+# a job may start before qq submit has written its info file, which qq run then retries
+# to read; under load, retrying without waiting can give up before the file is written
+retry_wait = 0.5
 subprocess_checks_wait_time = 0.05
 sigterm_to_sigkill = 1
 
