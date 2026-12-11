@@ -2,19 +2,19 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import os
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import os
+lazy import threading
+lazy from concurrent.futures import ThreadPoolExecutor
+lazy from pathlib import Path
 
-from qq_lib.core.common import get_info_files, get_runtime_files
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.info.informer import Informer
-from qq_lib.properties.states import RealState
+lazy from qq_lib.core.common import get_info_files, get_runtime_files
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.info.informer import Informer
+lazy from qq_lib.properties.states import RealState
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

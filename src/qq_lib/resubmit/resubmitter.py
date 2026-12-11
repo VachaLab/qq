@@ -3,13 +3,13 @@
 
 from typing import TYPE_CHECKING
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.operator import Operator
-from qq_lib.core.retryer import Retryer
-from qq_lib.properties.depend import Depend, DependType
-from qq_lib.submit import Submitter
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.retryer import Retryer
+lazy from qq_lib.properties.depend import Depend, DependType
+lazy from qq_lib.submit import Submitter
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -89,6 +89,7 @@ class Resubmitter(Operator):
             job_type=informer.info.job_type,
             resources=informer.info.resources,
             loop_info=informer.info.loop_info,
+            # patterns are passed on unexpanded, so they are expanded again by the new job
             exclude=[str(x) for x in informer.info.excluded_files],
             include=[str(x) for x in informer.info.included_files],
             ignore=[str(x) for x in informer.info.ignored_files],
@@ -103,6 +104,7 @@ class Resubmitter(Operator):
             # since the script may not be reachable on the current compute node, do not check it
             # it's reasonable to assume the script is valid since it has already been submitted before
             skip_checks=True,
+            name=informer.info.custom_name,
         )
 
     @staticmethod

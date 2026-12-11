@@ -1,23 +1,24 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-from dataclasses import fields
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import re
+lazy from dataclasses import fields
+lazy from pathlib import Path
 
-from click_option_group import GroupedOption
+lazy import click
+lazy from click_option_group import GroupedOption
 
-from qq_lib.batch.interface import BatchInterface
-from qq_lib.core.common import split_string_list, to_snake_case
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.resubmit_host import ResubmitHost
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.core.common import split_string_list, to_snake_case
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resubmit_host import ResubmitHost
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
 if TYPE_CHECKING:
     from click import Parameter
@@ -48,8 +49,22 @@ class Parser:
         logger.debug(
             f"Known options for Parser: {self._known_options} ({len(self._known_options)} options)."
         )
+        # only values of integer options are converted to numbers;
+        # other values (e.g., a file named '007') are kept as written
+        self._integer_options = {
+            p.name
+            for p in params
+            if isinstance(p, GroupedOption)
+            and p.name is not None
+            and isinstance(p.type, click.types.IntParamType)
+        }
+        logger.debug(
+            f"Integer options for Parser: {self._integer_options} ({len(self._integer_options)} options)."
+        )
 
         self._options: dict[str, object] = {}
+        # options specified multiple times: option -> (key as last written, last value)
+        self._duplicated_options: dict[str, tuple[str, str]] = {}
 
     def parse(self) -> None:
         """
@@ -61,7 +76,7 @@ class Parser:
 
         Each valid `qq` line is parsed into key-value pairs, normalized to `snake_case`,
         and stored in `self._options`. If an option is specified multiple times,
-        a warning is printed and the last value is used.
+        the last value is used. Such options can be obtained using `get_duplicated_options`.
 
         Raises:
             QQError: If the script cannot be read, or if an option line is malformed or
@@ -106,19 +121,34 @@ class Parser:
                 # is this a known option?
                 if snake_case_key in self._known_options:
                     if snake_case_key in self._options:
-                        logger.warning(
-                            f"Option '{key}' is specified multiple times in '{self._script!s}'. Using the last value '{value}'."
-                        )
+                        self._duplicated_options[snake_case_key] = (key, value)
                     try:
-                        self._options[snake_case_key] = int(value)
+                        # only attempt integer conversion for options that are actually integer options
+                        self._options[snake_case_key] = (
+                            int(value)
+                            if snake_case_key in self._integer_options
+                            else value
+                        )
                     except ValueError:
-                        self._options[snake_case_key] = value
+                        raise QQError(
+                            f"Value '{value}' of option '{key}' in '{self._script!s}' is not an integer"
+                        ) from None
                 else:
                     raise QQError(
                         f"Unknown qq submit option '{key}' in '{self._script!s}': {line.strip()}.\nKnown options are '{' '.join(self._known_options)}'"
                     )
 
         logger.debug(f"Parsed options from '{self._script}': {self._options}.")
+
+    def get_duplicated_options(self) -> dict[str, tuple[str, str]]:
+        """
+        Return the options specified multiple times in the script.
+
+        Returns:
+            Dictionary mapping the name of each such option to the key
+            as written in its last occurrence and its last value, which is the value used.
+        """
+        return dict(self._duplicated_options)
 
     def get_batch_system(self) -> type[BatchInterface] | None:
         """
@@ -141,6 +171,17 @@ class Parser:
         """
         if (queue := self._options.get("queue")) is not None:
             return str(queue)
+        return None
+
+    def get_name(self) -> str | None:
+        """
+        Return the job name specified in the script.
+
+        Returns:
+            Job name, or None if not set.
+        """
+        if (name := self._options.get("name")) is not None:
+            return str(name)
         return None
 
     def get_job_type(self) -> JobType | None:

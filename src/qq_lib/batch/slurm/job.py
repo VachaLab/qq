@@ -1,31 +1,29 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-import subprocess
-from datetime import datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Self
+lazy import re
+lazy import subprocess
+lazy from datetime import datetime, timedelta
+lazy from pathlib import Path
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.job import BatchJobInterface
-from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.size import Size
 from qq_lib.properties.states import BatchState
+lazy from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.size import Size
 
-from .common import SACCT_FIELDS, SACCT_STEP_FIELDS, parse_slurm_dump_to_dictionary
+lazy from .common import SACCT_FIELDS, SACCT_STEP_FIELDS, parse_slurm_dump_to_dictionary
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class SlurmJob(BatchJobInterface):
@@ -175,7 +173,7 @@ class SlurmJob(BatchJobInterface):
         return (time, node_list)
 
     def get_main_node(self) -> str | None:
-        if (main_node := self._info.get("BatchHost")) and "None" not in main_node:
+        if main_node := self._get_nodes_property("BatchHost"):
             return main_node
 
         # if BatchHost does not exist, use the first node from NodeList
@@ -185,7 +183,7 @@ class SlurmJob(BatchJobInterface):
         return None
 
     def get_nodes(self) -> list[str] | None:
-        if (node_list := self._info.get("NodeList")) and "None" not in node_list:
+        if node_list := self._get_nodes_property("NodeList"):
             return SlurmJob._expand_node_list(node_list)
 
         return None
@@ -193,7 +191,7 @@ class SlurmJob(BatchJobInterface):
     def get_short_nodes(self) -> list[str] | None:
         # treat all nodes a single node, without expanding
         # this assumes that get_short_nodes is only used in qq jobs and qq stat
-        if (node_list := self._info.get("NodeList")) and "None" not in node_list:
+        if node_list := self._get_nodes_property("NodeList"):
             return [node_list]
 
         return None
@@ -337,7 +335,10 @@ class SlurmJob(BatchJobInterface):
 
     def to_yaml(self) -> str:
         return yaml.dump(
-            self._info, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._info,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def get_steps(self) -> Sequence[SlurmJob]:
@@ -634,3 +635,18 @@ class SlurmJob(BatchJobInterface):
         info[target_key] = (
             value if value not in (None, "None", "", "0") else info.get(req_key, "0")
         )
+
+    def _get_nodes_property(self, property: str) -> str | None:
+        """
+        Return a property listing nodes, or None if no nodes are assigned.
+
+        Jobs without nodes are reported as '(null)' by scontrol and as 'None assigned' by sacct.
+        """
+        if (
+            not (nodes := self._info.get(property))
+            or nodes == "(null)"
+            or "None" in nodes
+        ):
+            return None
+
+        return nodes

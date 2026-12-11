@@ -1,11 +1,11 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+lazy import re
 
-from qq_lib.core.error import QQError
+lazy from qq_lib.core.error import QQError
 
 
 @dataclass(frozen=True)

@@ -9,12 +9,12 @@ help text using GNU-style formatting with customizable colors, headings, and
 option layouts.
 """
 
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
-import click
-from click import Context, HelpFormatter
 from click_help_colors import HelpColorsCommand
+lazy import click
+lazy from click import Context, HelpFormatter
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

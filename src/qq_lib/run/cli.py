@@ -2,23 +2,23 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import os
-import sys
-from pathlib import Path
 from typing import NoReturn
+lazy import os
+lazy import sys
+lazy from pathlib import Path
 
 import click
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import (
     QQError,
     QQRunCommunicationError,
     QQRunFatalError,
     terminate,
 )
-from qq_lib.core.logger import get_logger
 
-from .runner import Runner, log_fatal_error_and_exit
+lazy from .runner import Runner, log_fatal_error_and_exit
 
 logger = get_logger(__name__)  # intentionally does not show datetime
 

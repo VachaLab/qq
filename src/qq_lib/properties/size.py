@@ -8,13 +8,13 @@ This module defines the `Size` class, a numeric wrapper used across
 qq to express quantities such as memory limits and scratch allocations.
 """
 
-import math
-import re
 from dataclasses import dataclass
 from typing import ClassVar, Self
+lazy import math
+lazy import re
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
 
 
 @dataclass(init=False)

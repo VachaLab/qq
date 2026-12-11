@@ -2,9 +2,11 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
+import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -13,22 +15,33 @@ from qq_lib.core.error import QQError
 from qq_lib.properties.interpreter import Interpreter
 
 
-def test_interpreter_default_executable_only():
-    with patch("qq_lib.properties.interpreter.CFG") as mock_cfg:
-        mock_cfg.runner.default_interpreter = "bash"
-        interp = Interpreter()
+@pytest.mark.parametrize(
+    ("default", "executable", "arguments"),
+    [("bash", "bash", []), ("python3 -u -O", "python3", ["-u", "-O"])],
+)
+def test_default_interpreter_comes_from_the_configuration(
+    tmp_path, default, executable, arguments
+):
+    config = tmp_path / "qq_config.toml"
+    config.write_text(f'[runner]\ndefault_interpreter = "{default}"\n')
 
-    assert interp.executable == "bash"
-    assert interp.arguments == []
+    # the configuration is read when qq starts, so a new process is needed
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from qq_lib.properties.interpreter import Interpreter; "
+                "i = Interpreter(); print(i.executable, *i.arguments)"
+            ),
+        ],
+        env=os.environ | {"QQ_CONFIG": str(config)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
 
-
-def test_interpreter_default_with_arguments():
-    with patch("qq_lib.properties.interpreter.CFG") as mock_cfg:
-        mock_cfg.runner.default_interpreter = "python3 -u -O"
-        interp = Interpreter()
-
-    assert interp.executable == "python3"
-    assert interp.arguments == ["-u", "-O"]
+    assert result.stdout.split() == [executable, *arguments]
 
 
 def test_interpreter_from_str_executable_only():

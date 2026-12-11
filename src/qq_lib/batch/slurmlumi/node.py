@@ -33,7 +33,7 @@ class SlurmLumiNode(SlurmNode):
         allocated_threads = self._get_int_resource("CPUAlloc") or 0
         if allocated_threads % 2 != 0:
             logger.warning(
-                f"Suspicious number of allocated CPU threads ({cpus}) on node {self.get_name()}. Should be divisible by two but is not."
+                f"Suspicious number of allocated CPU threads ({allocated_threads}) on node {self.get_name()}. Should be divisible by two but is not."
             )
 
         return cpus - (allocated_threads // 2)

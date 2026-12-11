@@ -16,31 +16,29 @@ implemented in `Informer` and related components.
 """
 
 from dataclasses import dataclass, field, fields
-from datetime import datetime
-from pathlib import Path
 from typing import Self
+lazy from datetime import datetime
+lazy from pathlib import Path
 
-import yaml
+lazy import yaml
 
-from qq_lib.batch.interface import AnyBatchClass, BatchInterface
-from qq_lib.core.common import load_yaml_dumper, load_yaml_loader
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.resubmit_host import ResubmitHost
-from qq_lib.properties.transfer_mode import Success, TransferMode
+lazy from qq_lib.batch.interface import AnyBatchClass, BatchInterface
+lazy from qq_lib.core.common import load_yaml_dumper, load_yaml_loader
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.path_pattern import PathPattern
+lazy from qq_lib.properties.resubmit_host import ResubmitHost
+lazy from qq_lib.properties.transfer_mode import Success, TransferMode
 
-from .job_type import JobType
-from .loop import LoopInfo
-from .resources import Resources
-from .states import NaiveState
+lazy from .job_type import JobType
+lazy from .loop import LoopInfo
+lazy from .resources import Resources
+lazy from .states import NaiveState
 
 logger = get_logger(__name__)
-
-SafeLoader: type[yaml.SafeLoader] = load_yaml_loader()
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 @dataclass
@@ -98,20 +96,27 @@ class Info:
     # Resources allocated to the job
     resources: Resources
 
-    # List of files and directories to not copy to the working directory.
-    excluded_files: list[Path] = field(default_factory=list)
+    # Files and directories to not copy to the working directory.
+    # Stored as patterns which are expanded whenever they are used.
+    excluded_files: list[PathPattern] = field(default_factory=list)
 
-    # List of files and directories to explicitly copy to the working directory.
-    included_files: list[Path] = field(default_factory=list)
+    # Files and directories to explicitly copy to the working directory.
+    # Stored as patterns which are expanded whenever they are used.
+    included_files: list[PathPattern] = field(default_factory=list)
 
-    # List of files and directories to ignore completely.
-    ignored_files: list[Path] = field(default_factory=list)
+    # Files and directories to ignore completely.
+    # Stored as patterns which are expanded whenever they are used.
+    ignored_files: list[PathPattern] = field(default_factory=list)
 
     # Mode of transferring files from the working directory to the input directory after job completion.
     transfer_mode: list[TransferMode] = field(default_factory=lambda: [Success()])
 
     # List of dependencies.
     depend: list[Depend] = field(default_factory=list)
+
+    # Custom job name provided at submission
+    # `None` indicates that the job is named after its script
+    custom_name: str | None = None
 
     # Loop job-associated information.
     loop_info: LoopInfo | None = None
@@ -148,6 +153,16 @@ class Info:
     # Exit code of qq run
     job_exit_code: int | None = None
 
+    @property
+    def base_name(self) -> str:
+        """
+        Name of the job without the cycle number of a loop job.
+
+        Returns:
+            The custom job name if provided at submission, otherwise the name of the script.
+        """
+        return self.custom_name or self.script_name
+
     @classmethod
     def from_file(cls, file: Path, host: str | None = None) -> Self:
         """
@@ -176,7 +191,7 @@ class Info:
                 BatchSystem = BatchInterface.from_env_var_or_guess()
                 data: dict[str, object] = yaml.load(
                     BatchSystem.read_remote_file(host, file),
-                    Loader=SafeLoader,
+                    Loader=load_yaml_loader(),
                 )
             else:
                 # local file
@@ -184,7 +199,9 @@ class Info:
 
                 try:
                     with file.open("r") as input:
-                        data: dict[str, object] = yaml.load(input, Loader=SafeLoader)
+                        data: dict[str, object] = yaml.load(
+                            input, Loader=load_yaml_loader()
+                        )
                 except FileNotFoundError:
                     raise QQError(f"qq info file '{file}' does not exist")
                 except PermissionError:
@@ -242,7 +259,10 @@ class Info:
             YAML representation of the Info object.
         """
         return yaml.dump(
-            self._to_dict(), default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._to_dict(),
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def _to_dict(self) -> dict[str, object]:
@@ -280,8 +300,8 @@ class Info:
                 or f.type == Path | None
             ):
                 result[f.name] = str(value)
-            # convert list of excluded/included files
-            elif f.type == list[Path]:
+            # convert lists of excluded/included/ignored files
+            elif f.type == list[PathPattern]:
                 result[f.name] = [str(x) for x in value]
             # convert transfer modes, resubmit hosts, and dependencies
             elif (
@@ -344,11 +364,11 @@ class Info:
             # convert paths (incl. optional paths)
             elif f.type == Path or f.type == Path | None:
                 init_kwargs[name] = Path(value)  # ty: ignore[invalid-argument-type]
-            # convert the list of excluded paths
-            elif f.type == list[Path] and isinstance(value, list):
-                init_kwargs[name] = [
-                    Path(v) if isinstance(v, str) else v for v in value
-                ]
+            # convert lists of excluded/included/ignored files
+            # info files written by qq older than v0.15 contain expanded absolute paths,
+            # which are loaded as patterns matching only themselves
+            elif f.type == list[PathPattern] and isinstance(value, list):
+                init_kwargs[name] = [PathPattern(str(v)) for v in value]
             # convert transfer modes
             elif f.type == list[TransferMode] and isinstance(value, list):
                 init_kwargs[name] = [TransferMode.from_str(x) for x in value]

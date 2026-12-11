@@ -10,14 +10,14 @@ determining job destination, checking whether the current process is already in
 the working directory, and inspecting job state in the context of directory navigation.
 """
 
-import socket
-from pathlib import Path
 from typing import TYPE_CHECKING, Self
+lazy import socket
+lazy from pathlib import Path
 
-from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.states import RealState
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.states import RealState
 
 from .operator import Operator
 
@@ -194,14 +194,6 @@ class Navigator(Operator):
     def _is_unknown_inconsistent(self) -> bool:
         """Check if the job is in an unknown or inconsistent state."""
         return self._state in {RealState.UNKNOWN, RealState.IN_AN_INCONSISTENT_STATE}
-
-    def _is_exiting_successfully(self) -> bool:
-        """
-        Check whether the job is currently successfully exiting.
-        """
-        return (
-            self._state == RealState.EXITING and self._informer.info.job_exit_code == 0
-        )
 
     def _is_suspended(self) -> bool:
         """Check if the job is currently suspended."""

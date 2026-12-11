@@ -4,7 +4,7 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Self
 
-from qq_lib.properties.states import BatchState
+lazy from qq_lib.properties.states import BatchState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

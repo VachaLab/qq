@@ -2,203 +2,87 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-from unittest.mock import MagicMock, patch
-
 import click
 import pytest
 
 from qq_lib.core.click_format import GlobDirectoryMixin, GNUHelpColorsCommand
 
 
-def test_no_resilient_parsing_leaves_args_unchanged():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = False
-    args = ["--option", "=", "foo"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "=", "foo"]
+@click.command(cls=GNUHelpColorsCommand)
+@click.option("--opt1")
+@click.option("--opt2", help="The second option.\n\nIt has two paragraphs.")
+@click.argument("script", required=False)
+def _command(opt1, opt2, script):
+    """A command for testing."""
 
 
-def test_combined_simple():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option=value"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "value"]
+def _parse(*args: str, completion: bool = True) -> dict[str, str | None]:
+    """The values the command gets for `args`, during shell completion or a normal run."""
+    ctx = _command.make_context("cmd", list(args), resilient_parsing=completion)
+    return ctx.params
 
 
-def test_combined_value_contains_equals():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
+@pytest.mark.parametrize(
+    ("args", "params"),
+    [
+        (["--opt1=value"], {"opt1": "value"}),
+        (["--opt1=foo=bar"], {"opt1": "foo=bar"}),
+        (["--opt1=foo=bar=baz"], {"opt1": "foo=bar=baz"}),
+        (["--opt1="], {"opt1": None}),
+        # bash splits words at '=' before it completes them
+        (["--opt1", "=", "value"], {"opt1": "value"}),
+        (["--opt1", "=", "foo", "=", "bar"], {"opt1": "foo=bar"}),
+        (["--opt1", "foo", "=", "bar"], {"opt1": "foo=bar"}),
+        (["--opt1", "=", "a", "=", "b", "=", "c"], {"opt1": "a=b=c"}),
+        (
+            ["--opt1", "foo", "=", "bar", "job.sh"],
+            {"opt1": "foo=bar", "script": "job.sh"},
+        ),
+        (["job.sh"], {"script": "job.sh"}),
+        (["some=value"], {"script": "some=value"}),
+        (
+            ["--opt1", "foo", "=", "bar", "--opt2", "=", "baz"],
+            {"opt1": "foo=bar", "opt2": "baz"},
+        ),
+        (
+            ["--opt1=val1", "--opt2", "=", "foo", "=", "bar", "job.sh"],
+            {"opt1": "val1", "opt2": "foo=bar", "script": "job.sh"},
+        ),
+    ],
+)
+def test_values_split_at_equal_signs_are_joined_during_completion(args, params):
+    expected = {"opt1": None, "opt2": None, "script": None} | params
 
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option=foo=bar"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "foo=bar"]
-
-
-def test_combined_value_contains_multiple_equals():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option=foo=bar=baz"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "foo=bar=baz"]
-
-
-def test_combined_empty_value():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option="]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option"]
+    assert _parse(*args) == expected
 
 
-def test_bash_split_simple():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option", "=", "value"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "value"]
+def test_values_are_not_joined_outside_completion():
+    assert _parse("--opt1", "=", "foo", completion=False) == {
+        "opt1": "=",
+        "opt2": None,
+        "script": "foo",
+    }
 
 
-def test_bash_split_value_contains_equals():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
+def test_help_lists_each_option_on_its_own_line():
+    ctx = _command.make_context("cmd", [], resilient_parsing=True)
 
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option", "=", "foo", "=", "bar"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "foo=bar"]
+    help_text = click.unstyle(_command.get_help(ctx))
+
+    assert help_text.startswith("Usage: cmd [OPTIONS] [SCRIPT]\n")
+    assert (
+        "  --opt2 TEXT\n      The second option.\n      It has two paragraphs.\n"
+        in help_text
+    )
 
 
-def test_bash_split_value_contains_equal_but_option_does_not():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
+def test_help_of_a_qq_command(qq, tmp_path):
+    result = qq("jobs", "--help", cwd=tmp_path)
 
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option", "foo", "=", "bar"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "foo=bar"]
-
-
-def test_bash_split_value_contains_multiple_equals():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--option")
-    def cmd(option):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--option", "=", "a", "=", "b", "=", "c"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--option", "a=b=c"]
-
-
-def test_plain_argument_untouched():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.argument("script")
-    def cmd(script):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["somescript.sh"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["somescript.sh"]
-
-
-def test_plain_argument_with_equals_untouched():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.argument("script")
-    def cmd(script):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["some=value"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["some=value"]
-
-
-def test_multiple_options_bash_split():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--opt1")
-    @click.option("--opt2")
-    def cmd(opt1, opt2):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--opt1", "foo", "=", "bar", "--opt2", "=", "baz"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == ["--opt1", "foo=bar", "--opt2", "baz"]
-
-
-def test_mixed_combined_and_bash_split():
-    @click.command(cls=GNUHelpColorsCommand)
-    @click.option("--opt1")
-    @click.option("--opt2")
-    @click.argument("script")
-    def cmd(opt1, opt2, script):
-        pass
-
-    ctx = MagicMock(spec=click.Context)
-    ctx.resilient_parsing = True
-    args = ["--opt1=val1", "--opt2", "=", "foo", "=", "bar", "script.sh"]
-    with patch.object(type(cmd).__bases__[0], "parse_args", return_value=args) as mock:
-        cmd.parse_args(ctx, args)
-        assert mock.call_args[0][1] == [
-            "--opt1",
-            "val1",
-            "--opt2",
-            "foo=bar",
-            "script.sh",
-        ]
+    assert result.exit_code == 0
+    assert result.text.startswith("Usage: ")
+    assert " jobs [OPTIONS]\n" in result.text
+    assert "  --yaml\n      Output job metadata in YAML format.\n" in result.text
 
 
 class CapturingCommand(GlobDirectoryMixin):

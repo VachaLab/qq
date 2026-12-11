@@ -1,19 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import subprocess
 from typing import TYPE_CHECKING, ClassVar, Self
+lazy import subprocess
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.queue import BatchQueueInterface
-from qq_lib.batch.slurm.common import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.batch.slurm.common import (
     default_resources_from_dict,
     parse_slurm_dump_to_dictionary,
 )
-from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.common import dhhmmss_to_duration, load_yaml_dumper
+lazy from qq_lib.core.error import QQError
 
 if TYPE_CHECKING:
     from datetime import timedelta
@@ -21,8 +21,6 @@ if TYPE_CHECKING:
     from qq_lib.properties.resources import Resources
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class UserGroups:
@@ -69,6 +67,16 @@ class UserGroups:
 
     @staticmethod
     def get_qos_or_init(user: str) -> str:
+        """
+        Retrieve the cached QOS of a user, initializing it if needed.
+
+        Args:
+            user: The username whose QOS should be retrieved.
+
+        Returns:
+            The first QOS the user has access to, or "normal"
+            if the QOS could not be determined.
+        """
         if qos := UserGroups._qos.get(user):
             return qos
 
@@ -81,17 +89,15 @@ class UserGroups:
             errors="replace",
         )
 
-        if result.returncode != 0 or result.stdout.strip() == "":
-            # set the default QOS
-            UserGroups._qos[user] = "normal"
-            return "normal"
-
         # if multiple QOS are available, use the first one
-        qos_list = [q.strip() for q in result.stdout.strip().split(",") if q.strip()]
-        if qos_list:
-            return qos_list[0]
+        qos_list = []
+        if result.returncode == 0:
+            qos_list = [q.strip() for q in result.stdout.split(",") if q.strip()]
 
-        return "normal"
+        qos = qos_list[0] if qos_list else "normal"
+        UserGroups._qos[user] = qos
+        logger.debug(f"Initialized QOS for user '{user}': {qos}.")
+        return qos
 
     @staticmethod
     def get_accounts_or_init(user: str) -> list[str]:
@@ -269,7 +275,10 @@ class SlurmQueue(BatchQueueInterface):
 
     def to_yaml(self) -> str:
         return yaml.dump(
-            self._info, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            self._info,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def get_default_resources(self) -> Resources:
@@ -307,7 +316,8 @@ class SlurmQueue(BatchQueueInterface):
         self._other_jobs = 0
 
         # get the numbers of jobs in the queue by individual states
-        command = f'squeue -p {self._name} -h -o "%T" | uniq -c'
+        # without pipefail, the exit code of uniq would hide a failure of squeue
+        command = f'set -o pipefail; squeue -p {self._name} -h -o "%T" | uniq -c'
         logger.debug(command)
 
         result = subprocess.run(

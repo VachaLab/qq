@@ -1,24 +1,29 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-from dataclasses import fields
 from typing import TYPE_CHECKING
+lazy from dataclasses import fields
 
-from qq_lib.batch.interface import AnyBatchClass, BatchInterface
-from qq_lib.core.common import is_printf_pattern, split_string_list, translate_server
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.interpreter import Interpreter
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.loop import LoopInfo
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.resubmit_host import ResubmitHost
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.batch.interface import AnyBatchClass, BatchInterface
+lazy from qq_lib.core.common import (
+    is_printf_pattern,
+    split_string_list,
+    translate_server,
+)
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.interpreter import Interpreter
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.loop import LoopInfo
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resubmit_host import ResubmitHost
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
-from .parser import Parser
-from .submitter import Submitter
+lazy from .parser import Parser
+lazy from .submitter import Submitter
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,11 +42,13 @@ class SubmitterFactory:
         Initialize the factory with the script, command-line parameters, and additional options.
 
         Args:
-            script: Path to the script to submit.
+            script: Path to the script to submit. May be relative to the current directory.
             **kwargs: Keyword arguments from the command line.
         """
         from qq_lib.submit.cli import submit
 
+        # a relative path would be wrong once the batch system changes to the input directory
+        script = logical_resolve(script)
         self._parser = Parser(script, submit.params)
         self._script = script
         self._input_dir = script.parent
@@ -58,6 +65,7 @@ class SubmitterFactory:
             QQError: If required information, such as the submission queue, is missing.
         """
         self._parser.parse()
+        self._warn_about_duplicated_options()
 
         BatchSystem = self._get_batch_system()
         queue = self._get_queue()
@@ -82,6 +90,7 @@ class SubmitterFactory:
             queue=queue,
             account=self._get_account(),
             script=self._script,
+            name=self._get_name(),
             job_type=job_type,
             resources=self._get_resources(BatchSystem, queue, server),
             loop_info=loop_info,
@@ -96,6 +105,40 @@ class SubmitterFactory:
             if job_type in {JobType.LOOP, JobType.CONTINUOUS}
             else None,
         )
+
+    def _warn_about_duplicated_options(self) -> None:
+        """
+        Print a warning for each option specified multiple times in the script.
+
+        Options overridden on the command line are skipped.
+        """
+        for option, (key, value) in self._parser.get_duplicated_options().items():
+            if not self._is_overridden_on_command_line(option):
+                logger.warning(
+                    f"Option '{key}' is specified multiple times in '{self._script!s}'. Using the last value '{value}'."
+                )
+
+    def _is_overridden_on_command_line(self, option: str) -> bool:
+        """
+        Check whether the value of an option from the script is replaced
+        by a value specified on the command line.
+
+        For coupled resources (e.g., `mem` and `mem_per_cpu`), setting any field
+        of the coupling on the command line overrides all fields of the coupling
+        from the script, since the merged resources take the whole coupling
+        from the command line (see `Resources.merge_resources`).
+
+        An empty value on the command line does not override the script.
+
+        Args:
+            option: Name of the option in snake case.
+
+        Returns:
+            True if the option is overridden on the command line, False otherwise.
+        """
+        coupling = Resources.get_coupling_for_field(option)
+        options = coupling.get_fields() if coupling else (option,)
+        return any(self._kwargs.get(name) not in (None, "") for name in options)
 
     def _get_batch_system(self) -> type[BatchInterface]:
         """
@@ -200,10 +243,8 @@ class SubmitterFactory:
             or CFG.loop_jobs.archive_format
         )
         if not is_printf_pattern(archive_format):
-            logger.warning(
-                f"Archive format '{archive_format}' is not a printf-style pattern. "
-                "Archive formats that are not printf-style patterns will not be supported in qq v0.15. "
-                "If you have concerns about this, please open an issue at https://github.com/VachaLab/qq/issues."
+            raise QQError(
+                f"Archive format '{archive_format}' is not a printf-style pattern such as 'job%04d'"
             )
 
         return LoopInfo(
@@ -330,6 +371,20 @@ class SubmitterFactory:
             The account name or None if not defined.
         """
         return self._kwargs.get("account") or self._parser.get_account()
+
+    def _get_name(self) -> str | None:
+        """
+        Determine the custom name of the job.
+
+        Priority:
+            1. Command-line specification
+            2. Name specified in the script
+
+        Returns:
+            The custom job name or None if not defined.
+        """
+        # `or` cannot be used here, since an invalid empty name would be silently replaced
+        return _first_not_none(self._kwargs.get("name"), self._parser.get_name())
 
     def _get_transfer_mode(self) -> list[TransferMode]:
         """

@@ -12,7 +12,13 @@ jobs, queues, and nodes. All qq CLI commands ultimately delegate to the
 functionality implemented here.
 """
 
-from .qq import __version__, cli
+# qq imports its modules lazily, so a module is only loaded when it is first used.
+# The exception are modules that must run when they are imported:
+# - `logical_paths` patches `os.chdir` to keep track of the logical working directory,
+#   which must happen before anything changes the working directory,
+# - `qq_lib.batch` imports the batch systems so that they register themselves.
+from .core import logical_paths as _logical_paths  # noqa: F401
+lazy from .qq import __version__, cli
 
 __all__ = [
     "__version__",

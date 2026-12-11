@@ -1,22 +1,24 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-import shutil
-import socket
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy import re
+lazy import shutil
+lazy import socket
+lazy from pathlib import Path
 
-from qq_lib.core.common import is_printf_pattern, printf_to_regex, relocate_by_name
-from qq_lib.core.config import CFG
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.core.retryer import Retryer
+lazy from qq_lib.core.common import is_printf_pattern, printf_to_regex, relocate_by_name
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.core.retryer import Retryer
+lazy from qq_lib.properties.path_pattern import expand_relocated
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from qq_lib.batch.interface import AnyBatchClass
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__, show_time=True)
 
@@ -33,38 +35,39 @@ class Archiver:
         input_machine: str,
         input_dir: Path,
         batch_system: AnyBatchClass,
-        included_files: list[Path],
-        excluded_files: list[Path],
-        ignored_files: list[Path],
+        excluded_files: list[PathPattern],
+        ignored_files: list[PathPattern],
         runtime_files: list[str] | None = None,
+        retry: bool = True,
     ):
         """
         Initialize the Archiver.
 
         Args:
             archive: Absolute path to the job's archive directory.
-            archive_format: Printf-style or regex pattern describing archived filenames.
+            archive_format: Printf-style pattern describing archived filenames.
             input_machine: The hostname from which the job was submitted.
             input_dir: The directory from which the job was submitted.
             batch_system: The batch system which manages the job.
-            included_files: List that were explicitly included
-                in the working directory and should not be archived.
-            excluded_files: List of files that were explicitly excluded
+            excluded_files: Patterns matching files that were explicitly excluded
                 from the working directory and should not be fetched from archive.
-            ignored_files: List of files that are ignored and should be neither
+            ignored_files: Patterns matching files that are ignored and should be neither
                 archived nor fetched from archive.
             runtime_files: Names of the job's standard output and standard error files.
                 These are qq runtime files and are never archived from the working directory.
+            retry: Whether failed operations should be retried. If False, every operation
+                is attempted only once. Used by interactive commands, where the user
+                can simply run the command again.
         """
         self._batch_system = batch_system
         self._archive = archive
         self._archive_format = archive_format
         self._input_machine = input_machine
         self._input_dir = input_dir
-        self._included_files = included_files
         self._excluded_files = excluded_files
         self._ignored_files = ignored_files
         self._runtime_files = set(runtime_files or [])
+        self._max_tries = CFG.archiver.retry_tries if retry else 1
 
     @property
     def archive(self) -> Path:
@@ -87,17 +90,15 @@ class Archiver:
         Fetch files from the archive to job's working directory.
 
         This method retrieves files from the archive that match the
-        configured archive pattern. If a cycle number is provided, only
-        files corresponding to that cycle (for printf-style patterns) are
-        fetched. If no cycle is provided, all files matching the pattern
-        in the archive are fetched.
+        configured archive format. If a cycle number is provided, only
+        files corresponding to that cycle are fetched. If no cycle is provided,
+        all files matching the archive format are fetched.
 
         Files that were explicitly excluded via the `exclude` submission option are not fetched.
 
         Args:
             dir: The directory where files will be copied to.
-            cycle: The cycle number to filter files for.
-                Only relevant for printf-style patterns. If `None`, all
+            cycle: The cycle number to filter files for. If `None`, all
                 matching files are fetched. Defaults to `None`.
 
         Raises:
@@ -128,11 +129,11 @@ class Archiver:
             self._input_machine,
             socket.getfqdn(),
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
-    def to_archive(self, dir: Path) -> None:
+    def to_archive(self, dir: Path, included_files: list[Path]) -> None:
         """
         Archive all files matching the archive format in the specified directory.
 
@@ -144,18 +145,24 @@ class Archiver:
 
         Args:
             dir: The directory containing files to archive.
+            included_files: Original paths of the files that were copied to the root of `dir`
+                because they were explicitly included via the `include` submission option.
 
         Raises:
             QQError: If file transfer or removal fails.
         """
-        if not (files := self.copy_to_archive(dir, None, self._input_machine)):
+        if not (
+            files := self.copy_to_archive(
+                dir, None, self._input_machine, included_files
+            )
+        ):
             return
 
         # remove the archived files
         Retryer(
             self._remove_files,
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -164,6 +171,7 @@ class Archiver:
         dir: Path,
         host: str | None,
         archive_host: str | None,
+        included_files: list[Path],
         selected: list[Path] | None = None,
     ) -> list[Path]:
         """
@@ -179,6 +187,8 @@ class Archiver:
                 or None if it is available from the current machine.
             archive_host: Hostname of the machine on which the archive is located,
                 or None if it is available from the current machine.
+            included_files: Original paths of the files that were copied to the root of `dir`
+                because they were explicitly included via the `include` submission option.
             selected: If provided, only files from this list (absolute paths in `dir`)
                 are archived.
 
@@ -198,7 +208,7 @@ class Archiver:
 
         # files that were explicitly included via the `include` submission option are not archived
         # as well as files that are explicitly ignored via the `ignore` submission option
-        exclude = self._get_excluded_from_copying_to_archive(dir)
+        exclude = self._get_excluded_from_copying_to_archive(dir, host, included_files)
         logger.debug(
             f"Files that are excluded or ignored from being copied to the archive: {exclude}."
         )
@@ -221,7 +231,7 @@ class Archiver:
             host or socket.getfqdn(),
             archive_host,
             files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -273,7 +283,7 @@ class Archiver:
             self._input_machine,
             files,
             moved_files,
-            max_tries=CFG.archiver.retry_tries,
+            max_tries=self._max_tries,
             wait_seconds=CFG.archiver.retry_wait,
         ).run()
 
@@ -292,9 +302,10 @@ class Archiver:
             directory: Directory to search for files.
             host: Hostname if the directory is remote,
                 or None if it is available from the current machine.
-            pattern: A printf-style or regex pattern to match file stems.
-            cycle: Optional cycle number for printf-style patterns.
-                If provided, only files corresponding to that loop are returned.
+            pattern: A printf-style archive format, or a regex (used for job names)
+                to match file stems.
+            cycle: Optional cycle number. If provided, `pattern` must be an archive format,
+                and only files corresponding to that cycle are returned.
                 If `None`, all matching files are returned. Defaults to `None`.
             include_qq_files: Whether to include qq runtime files. Defaults to False.
 
@@ -307,19 +318,10 @@ class Archiver:
             files if they are the job's own standard output and standard error files,
             since other programs use these suffixes too.
         """
-        if cycle and is_printf_pattern(pattern):
-            try:
-                # try inserting the loop number into the printf pattern
-                regex = re.compile(f"{pattern % cycle}")
-            except Exception:
-                logger.debug(
-                    f"Ignoring loop number since the provided pattern ('{pattern}') does not support it."
-                )
-                regex = Archiver._prepare_regex_pattern(pattern)
+        if cycle is not None:
+            # archive formats are always printf-style patterns
+            regex = re.compile(pattern % cycle)
         else:
-            logger.debug(
-                f"Loop number not specified or the provided pattern ('{pattern}') does not support it."
-            )
             regex = Archiver._prepare_regex_pattern(pattern)
 
         logger.debug(f"Regex for matching: {regex}.")
@@ -331,7 +333,7 @@ class Archiver:
                 self._batch_system.list_remote_dir,
                 host,
                 directory,
-                max_tries=CFG.archiver.retry_tries,
+                max_tries=self._max_tries,
                 wait_seconds=CFG.archiver.retry_wait,
             ).run()
         else:
@@ -364,7 +366,9 @@ class Archiver:
 
         return file.name in self._runtime_files
 
-    def _get_excluded_from_copying_to_archive(self, dir: Path) -> list[Path]:
+    def _get_excluded_from_copying_to_archive(
+        self, dir: Path, host: str | None, included_files: list[Path]
+    ) -> list[Path]:
         """
         Return paths that must not be copied to the archive.
 
@@ -372,23 +376,41 @@ class Archiver:
         and the archive directory itself. Duplicates are removed,
         preserving the order of first occurrence.
 
+        The patterns of ignored files are expanded in `dir` at the moment of the call,
+        so they also match files created by the job.
+
         Args:
             dir: The directory from which we are archiving the files.
+            host: Hostname of the machine on which `dir` is located,
+                or None if it is available from the current machine.
+            included_files: Original paths of the files that were copied to the root of `dir`
+                because they were explicitly included via the `include` submission option.
 
         Returns:
             Paths that should not be copied to the archive.
         """
+        # archiving moves files from `dir` to the archive, so a pattern pointing into the archive
+        # matches the files in `dir` with the same location relative to the archive,
+        # other patterns inside the input directory match the files in `dir` with the same location
+        # relative to the input directory (`dir` mirrors the input directory)
+        ignored = Retryer(
+            expand_relocated,
+            self._ignored_files,
+            [self._archive, self._input_dir],
+            dir,
+            host,
+            self._input_machine,
+            self._batch_system.expand_patterns,
+            max_tries=self._max_tries,
+            wait_seconds=CFG.archiver.retry_wait,
+        ).run()
 
         return list(
             dict.fromkeys(
-                relocate_by_name(
-                    [
-                        *self._ignored_files,
-                        *self._included_files,
-                        self._archive,
-                    ],
-                    dir,
-                )
+                [
+                    *ignored,
+                    *relocate_by_name([*included_files, self._archive], dir),
+                ]
             )
         )
 
@@ -397,20 +419,18 @@ class Archiver:
         Return paths that must not be copied from the archive.
 
         Collects files ignored and explicitly excluded by the user.
-        Duplicates are removed, preserving the order of first occurrence.
+        The patterns are expanded at the moment of the call.
 
         Returns:
             Paths that should not be copied from the archive.
         """
-
-        return list(
-            dict.fromkeys(
-                [
-                    *self._ignored_files,
-                    *self._excluded_files,
-                ]
-            )
-        )
+        return Retryer(
+            self._batch_system.expand_patterns,
+            self._input_machine,
+            [*self._ignored_files, *self._excluded_files],
+            max_tries=self._max_tries,
+            wait_seconds=CFG.archiver.retry_wait,
+        ).run()
 
     def create_init_file(self, cycle: int) -> None:
         """

@@ -9,13 +9,13 @@ conditions and the `Depend` dataclass, which stores both the dependency type
 and referenced job IDs.
 """
 
-import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Self
+lazy import re
 
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.error import QQError
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface import AnyBatchClass

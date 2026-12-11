@@ -5,30 +5,29 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
 from qq_lib.core.click_format import QQOperatorCommand
-from qq_lib.core.command_runner import CommandRunner
-from qq_lib.core.common import (
+from qq_lib.core.config import CFG
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.command_runner import CommandRunner
+lazy from qq_lib.core.common import (
     yes_or_no_prompt,
 )
-from qq_lib.core.config import CFG
-from qq_lib.core.error import (
+lazy from qq_lib.core.error import (
     QQError,
     QQNotSuitableError,
 )
-from qq_lib.core.error_handlers import (
+lazy from qq_lib.core.error_handlers import (
     handle_general_qq_error,
     handle_not_suitable_error,
 )
-from qq_lib.core.logger import get_logger
-from qq_lib.kill.killer import Killer
+lazy from qq_lib.kill.killer import Killer
 
 if TYPE_CHECKING:
     from qq_lib.info.informer import Informer
 
 logger = get_logger(__name__)
-console = Console()
 
 
 @click.command(
@@ -154,7 +153,7 @@ def kill_job(informer: Informer, force: bool, yes: bool) -> None:
         QQError: If the job cannot be killed or the qq info file cannot be updated.
     """
     killer = Killer.from_informer(informer)
-    killer.print_info(console)
+    killer.print_info(Console())
 
     # make sure that the job can actually be killed
     if not force:

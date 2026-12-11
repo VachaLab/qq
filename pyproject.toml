@@ -49,20 +49,23 @@ dev = [
     "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.5",
     "snakeviz>=2.2.2",
-    "ty>=0.0.104",
+    "ty>=1.2.0",
     "setuptools>=80.10.1",
     "shellcheck-py>=0.10",
+    "pytest-xdist>=3.8.0",
 ]
 
+
+[tool.coverage.run]
+# measure qq processes started by tests, e.g. `qq run` inside jobs of the simulated batch system
+patch = ["subprocess"]
 
 [tool.setuptools_scm]
 write_to = "src/qq_lib/_version.py"
 version_scheme = "only-version"
-
-[tool.ruff]
-extend-include = ["scripts/qq_scripts/*"]
 
 [tool.ruff.lint]
 extend-select = [

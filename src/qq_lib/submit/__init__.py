@@ -12,9 +12,10 @@ job metadata, and hand off execution to the batch system.
 lines) and normalizes them into structured submission parameters such as
 resources, dependencies, file include/exclude rules and loop-job fields.
 
-`Submitter` validates the script, prevents accidental duplicate submissions,
-constructs the qq info file, sets up environment variables needed by `qq run`,
-and finally invokes the batch system's submission mechanism.
+`Submitter` validates the script, tells whether the job continues a previous
+loop or continuous job (so that the caller can refuse accidental duplicate
+submissions), constructs the qq info file, sets up environment variables needed
+by `qq run`, and finally invokes the batch system's submission mechanism.
 
 `SubmitterFactory` coordinates command-line arguments with script-embedded
 directives, merges and resolves resources, determines the batch system and
@@ -23,8 +24,8 @@ queue, constructs loop-job settings, and ultimately produces a fully configured
 parameters from all available sources.
 """
 
-from .factory import SubmitterFactory
-from .parser import Parser
-from .submitter import Submitter
+lazy from .factory import SubmitterFactory
+lazy from .parser import Parser
+lazy from .submitter import Submitter
 
 __all__ = ["Parser", "Submitter", "SubmitterFactory"]

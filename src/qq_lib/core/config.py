@@ -12,11 +12,11 @@ The `Config` class loads user configuration from a TOML file (if available)
 and provides a globally accessible `CFG` instance.
 """
 
-import os
-import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
-from pathlib import Path
 from typing import Any, Self
+lazy import os
+lazy import tomllib
+lazy from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -31,11 +31,6 @@ class FileSuffixes:
     stdout: str = ".out"
     # Suffix for captured stderr.
     stderr: str = ".err"
-
-    @property
-    def all_suffixes(self) -> list[str]:
-        """List of all file suffixes."""
-        return [self.qq_info, self.qq_out, self.stdout, self.stderr]
 
 
 @dataclass(frozen=True)
@@ -443,6 +438,8 @@ class SlurmIT4IOptions:
 
     # Number of attempts when preparing a working directory on scratch.
     scratch_dir_attempts: int = 3
+    # Directory containing the scratch directories of all projects.
+    scratch_root: str = "/scratch/project"
 
 
 @dataclass(frozen=True)
@@ -451,6 +448,8 @@ class SlurmLumiOptions:
 
     # Number of attempts when preparing a working directory on scratch.
     scratch_dir_attempts: int = 3
+    # Directory containing the scratch and flash storages.
+    scratch_root: str = "/"
 
 
 @dataclass(frozen=True)

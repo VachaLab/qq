@@ -2,17 +2,17 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import re
-import sys
-from pathlib import Path
 from typing import NoReturn
+lazy import re
+lazy import sys
+lazy from pathlib import Path
 
 import click
 
 from qq_lib.core.click_format import GNUHelpColorsCommand
 from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.error import QQError
 
 logger = get_logger(__name__)
 

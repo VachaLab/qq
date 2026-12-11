@@ -1,21 +1,21 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-from collections import defaultdict
 from dataclasses import dataclass, field
-from itertools import zip_longest
 from typing import TYPE_CHECKING
+lazy import re
+lazy from collections import defaultdict
+lazy from itertools import zip_longest
 
-from rich.console import Console, Group
-from rich.panel import Panel
-from rich.rule import Rule
-from rich.table import Table
-from rich.text import Text
+lazy from rich.console import Console, Group
+lazy from rich.panel import Panel
+lazy from rich.rule import Rule
+lazy from rich.table import Table
+lazy from rich.text import Text
 
-from qq_lib.core.common import get_panel_width
-from qq_lib.core.config import CFG
-from qq_lib.properties.size import Size
+lazy from qq_lib.core.common import get_panel_width
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.properties.size import Size
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface.node import BatchNodeInterface

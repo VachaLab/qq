@@ -1,5 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import copy_metadata
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+
+from qq_scripts import SCRIPTS
 
 datas = []
 datas += copy_metadata('readchar')
@@ -10,7 +14,9 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    # the commands of qq and the qq scripts are imported by name only when they are used
+    # (see `qq_lib.qq` and `src/main.py`), so PyInstaller cannot find them by itself
+    hiddenimports=collect_submodules("qq_lib") + collect_submodules("qq_scripts"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -46,3 +52,12 @@ coll = COLLECT(
     upx_exclude=[],
     name='qq',
 )
+
+# The qq scripts are run by the qq executable called under their names (see `src/main.py`).
+# They get their own directory, which the qq installer puts on PATH only if asked to.
+scripts_dir = Path(DISTPATH) / "qq" / "scripts"
+scripts_dir.mkdir(exist_ok=True)
+for name in SCRIPTS:
+    link = scripts_dir / name
+    link.unlink(missing_ok=True)
+    link.symlink_to(Path("..") / "qq")

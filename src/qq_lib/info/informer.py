@@ -3,12 +3,12 @@
 
 from typing import TYPE_CHECKING, Self
 
-from qq_lib.batch.interface import BatchInterface, BatchJobInterface
-from qq_lib.core.common import construct_info_file_path
-from qq_lib.core.error import QQError, QQJobMismatchError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.info import Info
-from qq_lib.properties.states import BatchState, NaiveState, RealState
+lazy from qq_lib.batch.interface import BatchInterface, BatchJobInterface
+lazy from qq_lib.core.common import construct_info_file_path
+lazy from qq_lib.core.error import QQError, QQJobMismatchError
+lazy from qq_lib.properties.info import Info
+lazy from qq_lib.properties.states import BatchState, NaiveState, RealState
 
 if TYPE_CHECKING:
     from datetime import datetime

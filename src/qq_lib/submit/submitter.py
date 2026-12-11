@@ -1,31 +1,31 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import getpass
-import os
-import socket
-from datetime import datetime
-from pathlib import Path
+import re
 from typing import TYPE_CHECKING
+lazy import getpass
+lazy import os
+lazy import socket
+lazy from datetime import datetime
+lazy from pathlib import Path
 
-import qq_lib
-from qq_lib.core.common import (
+from qq_lib.core.logger import get_logger
+lazy import qq_lib
+lazy from qq_lib.core.common import (
     construct_info_file_path,
     construct_loop_job_name,
-    expand_paths,
     get_info_file,
     hhmmss_to_duration,
-    is_printf_pattern,
 )
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.info.informer import Informer
-from qq_lib.properties.info import Info
-from qq_lib.properties.job_type import JobType
-from qq_lib.properties.states import NaiveState
-from qq_lib.properties.transfer_mode import TransferMode
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.info.informer import Informer
+lazy from qq_lib.properties.info import Info
+lazy from qq_lib.properties.job_type import JobType
+lazy from qq_lib.properties.path_pattern import PathPattern
+lazy from qq_lib.properties.states import NaiveState
+lazy from qq_lib.properties.transfer_mode import TransferMode
 
 if TYPE_CHECKING:
     from qq_lib.batch.interface import AnyBatchClass
@@ -36,6 +36,10 @@ if TYPE_CHECKING:
     from qq_lib.properties.resubmit_host import ResubmitHost
 
 logger = get_logger(__name__)
+
+# a custom job name is used as the stem of the qq runtime files
+# and must not contain a dot, since everything after the dot would be treated as a suffix
+_VALID_JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
 class Submitter:
@@ -70,6 +74,7 @@ class Submitter:
         interpreter: Interpreter | None = None,
         resubmit_from: list[ResubmitHost] | None = None,
         skip_checks: bool = False,
+        name: str | None = None,
     ):
         """
         Initialize a Submitter instance.
@@ -79,7 +84,7 @@ class Submitter:
                 the BatchInterface used for job submission.
             queue: The name of the batch system queue to which the job will be submitted.
             account: The name of the account to use for the job.
-            script: Path to the job script to submit.
+            script: Path to the job script to submit. May be relative to the current directory.
             job_type: Type of the job to submit (e.g. standard, loop).
             resources: Job resource requirements (e.g., CPUs, memory, walltime).
             loop_info: Optional information for loop jobs. Pass None if not applicable.
@@ -101,9 +106,11 @@ class Submitter:
             resubmit_from: List of hosts from which a loop/continuous job should be resubmitted.
                 Must only be specified for loop/continuous jobs!
             skip_checks: If `True`, the script is not checked for availability and validity before submitting the job.
+            name: Optional custom name of the job. If not specified, the job is named after the script.
+                For loop jobs, the cycle number is appended to the name.
 
         Raises:
-            QQError: If the script does not exist or has an invalid shebang line.
+            QQError: If the script does not exist, has an invalid shebang line, or the job name is invalid.
         """
 
         self._batch_system = batch_system
@@ -112,15 +119,19 @@ class Submitter:
         self._server = server
         self._account = account
         self._loop_info = loop_info
-        self._script = script
-        self._input_dir = logical_resolve(script).parent
+        # a relative path would be wrong once the batch system changes to the input directory
+        self._script = logical_resolve(script)
+        self._input_dir = self._script.parent
         self._script_name = script.name
+        self._name = Submitter._check_name(name)
         self._job_name = self._construct_job_name()
         self._info_file = construct_info_file_path(self._input_dir, self._job_name)
         self._resources = resources
-        self._exclude = expand_paths(exclude or [], self._input_dir)
-        self._include = expand_paths(include or [], self._input_dir)
-        self._ignore = expand_paths(ignore or [], self._input_dir)
+        # patterns are not expanded at submission but whenever they are used,
+        # so that they match the files existing at that moment
+        self._exclude = Submitter._to_patterns(exclude, self._input_dir)
+        self._include = Submitter._to_patterns(include, self._input_dir)
+        self._ignore = Submitter._to_patterns(ignore, self._input_dir)
         self._depend = depend or []
         self._transfer_mode = transfer_mode or TransferMode.multi_from_str(
             CFG.transfer_files_options.default_transfer_mode
@@ -205,6 +216,7 @@ class Submitter:
             job_id=job_id,
             job_name=self._job_name,
             script_name=self._script_name,
+            custom_name=self._name,
             queue=self._queue,
             job_type=self._job_type,
             input_machine=socket.getfqdn(remote or ""),
@@ -233,25 +245,44 @@ class Submitter:
         Returns:
             True if the job is a valid continuation of a previous loop/continuous job,
             False otherwise.
+
+        Raises:
+            QQError: If the job would continue a previous loop/continuous job
+                but its name does not match the name of the previous job.
         """
         try:
             # there should only be one info file for both loop jobs (runtime files are archived)
             # and continuous jobs (runtime files overwrite each other)
             info_file = get_info_file(self._input_dir)
             informer = Informer.from_file(info_file)
+        except QQError as e:
+            logger.debug(f"Could not read an info file: {e}")
+            return False
 
-            if self._loop_job_continues_loop(
-                informer
-            ) or self._continuous_job_continues_loop(informer):
-                logger.debug("Valid loop job with a correct cycle or a continuous job.")
-                return True
+        if not self._loop_job_continues_loop(
+            informer
+        ) and not self._continuous_job_continues_loop(informer):
             logger.debug(
                 "Detected info file does not correspond to a resubmittable job."
             )
             return False
-        except QQError as e:
-            logger.debug(f"Could not read an info file: {e}")
-            return False
+
+        # the runtime files of the previous job are found using its name,
+        # so the job must keep its name
+        if (previous_name := informer.info.base_name) != self._get_base_name():
+            hint = (
+                f"Use '-n {informer.info.custom_name}'"
+                if informer.info.custom_name
+                else f"Submit '{informer.info.script_name}' without a custom name"
+            )
+            raise QQError(
+                f"The previous job in the submission directory was named '{previous_name}', "
+                f"but this job would be named '{self._get_base_name()}'. "
+                f"Loop and continuous jobs must keep their name. {hint}"
+            )
+
+        logger.debug("Valid loop job with a correct cycle or a continuous job.")
+        return True
 
     def _loop_job_continues_loop(self, previous: Informer) -> bool:
         """
@@ -332,16 +363,16 @@ class Submitter:
         """Get loop job information."""
         return self._loop_info
 
-    def get_exclude(self) -> list[Path]:
-        """Get a list of excluded files."""
+    def get_exclude(self) -> list[PathPattern]:
+        """Get a list of patterns matching excluded files."""
         return self._exclude
 
-    def get_include(self) -> list[Path]:
-        """Get a list of included files."""
+    def get_include(self) -> list[PathPattern]:
+        """Get a list of patterns matching included files."""
         return self._include
 
-    def get_ignore(self) -> list[Path]:
-        """Get a list of ignored files."""
+    def get_ignore(self) -> list[PathPattern]:
+        """Get a list of patterns matching ignored files."""
         return self._ignore
 
     def get_depend(self) -> list[Depend]:
@@ -445,19 +476,14 @@ class Submitter:
         """
         Create a pattern for archived files in the specified cycle.
 
-        If the archive_format is not a printf pattern, returns an empty string.
-
         Args:
-            archive_format: The provided archive format.
+            archive_format: The printf-style archive format.
             cycle: Cycle number to use.
 
         Returns:
-            The pattern or an empty string if the archive format is not a printf pattern.
+            The archive format with the cycle number filled in.
         """
-        if is_printf_pattern(archive_format):
-            return archive_format % cycle
-
-        return ""
+        return archive_format % cycle
 
     def _has_valid_shebang(self, script: Path) -> bool:
         """
@@ -482,12 +508,64 @@ class Submitter:
         Returns:
             The constructed job name.
         """
-        # for standard jobs, use script name
-        if not self._loop_info:
-            return self._script_name
+        base_name = self._get_base_name()
 
-        # for loop jobs, use script_name with cycle number
-        return construct_loop_job_name(self._script_name, self._loop_info.current)
+        # for standard jobs, use the base name as is
+        if not self._loop_info:
+            return base_name
+
+        # for loop jobs, use the base name with cycle number
+        return construct_loop_job_name(base_name, self._loop_info.current)
+
+    def _get_base_name(self) -> str:
+        """
+        Get the name of the job without the cycle number.
+
+        Returns:
+            The custom job name if provided, otherwise the name of the script.
+        """
+        return self._name or self._script_name
+
+    @staticmethod
+    def _to_patterns(paths: list[str] | None, input_dir: Path) -> list[PathPattern]:
+        """
+        Convert paths or glob patterns provided by the user into absolute patterns.
+
+        Args:
+            paths: Paths or glob patterns, relative to the input directory or absolute.
+            input_dir: The input directory of the job.
+
+        Returns:
+            Absolute patterns without duplicates.
+
+        Raises:
+            QQError: If any of the patterns is invalid.
+        """
+        return list(
+            dict.fromkeys(PathPattern.from_str(p, input_dir) for p in paths or [])
+        )
+
+    @staticmethod
+    def _check_name(name: str | None) -> str | None:
+        """
+        Check that a custom job name is valid.
+
+        Args:
+            name: The custom job name or `None`.
+
+        Returns:
+            The provided name.
+
+        Raises:
+            QQError: If the name is invalid.
+        """
+        if name is not None and not _VALID_JOB_NAME.fullmatch(name):
+            raise QQError(
+                f"Invalid job name '{name}': the name can only contain letters, digits, underscores, and dashes, "
+                "and must start with a letter or a digit"
+            )
+
+        return name
 
 
 def _kill_job_without_info_file(batch_system: AnyBatchClass, job_id: str) -> None:

@@ -1,22 +1,20 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import subprocess
 from typing import ClassVar, Self
+lazy import subprocess
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface.node import BatchNodeInterface
-from qq_lib.batch.pbs.common import parse_pbs_dump_to_dictionary
-from qq_lib.batch.pbs.queue import PBSQueue
-from qq_lib.core.common import load_yaml_dumper
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.size import Size
+lazy from qq_lib.batch.pbs.common import parse_pbs_dump_to_dictionary
+lazy from qq_lib.batch.pbs.queue import PBSQueue
+lazy from qq_lib.core.common import load_yaml_dumper
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.size import Size
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class QueuesAvailability:
@@ -221,7 +219,10 @@ class PBSNode(BatchNodeInterface):
         # we need to add node name to the start of the dictionary
         to_dump = {"Node": self._name} | self._info
         return yaml.dump(
-            to_dump, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            to_dump,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def _get_int_resource(self, res: str) -> int | None:

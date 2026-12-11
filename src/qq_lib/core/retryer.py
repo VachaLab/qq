@@ -10,11 +10,11 @@ logged with timing information, and the final exception is re-raised with
 context when retries are exhausted.
 """
 
-from time import sleep
 from typing import TYPE_CHECKING, Any
+lazy from time import sleep
 
-from .error import QQError
 from .logger import get_logger
+lazy from .error import QQError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,6 +64,9 @@ class Retryer:
             try:
                 return self._func(*self._args, **self._kwargs)
             except Exception as e:
+                if self._max_tries == 1:
+                    # nothing was retried, so the number of attempts is irrelevant
+                    raise
                 if attempt == self._max_tries:
                     raise type(e)(
                         f"{e}\nThis was attempt {attempt} of {self._max_tries}. Attempts exhausted."

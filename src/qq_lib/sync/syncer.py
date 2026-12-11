@@ -3,12 +3,12 @@
 
 from typing import TYPE_CHECKING
 
-from qq_lib.archive.archiver import Archiver
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
 from qq_lib.core.navigator import Navigator
-from qq_lib.properties.states import RealState
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.states import RealState
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -157,16 +157,27 @@ class Syncer(Navigator):
             input_machine=info.input_machine,
             input_dir=info.input_dir,
             batch_system=self._batch_system,
-            included_files=info.included_files,
             excluded_files=info.excluded_files,
             ignored_files=info.ignored_files,
             runtime_files=[info.stdout_file, info.stderr_file],
+            # qq sync is run interactively, so the user can retry it if it fails
+            retry=False,
+        )
+
+        # ideally, we would use the list of included files that were actually copied
+        # to the working directory when the job started (see `Runner._set_up_scratch_dir`).
+        # this list only exists in the process running the job, so we expand the patterns again instead;
+        # files that were created by the job and that match the pattern used for included files
+        # are also treated as included and not archived
+        included = self._batch_system.expand_patterns(
+            info.input_machine, info.included_files
         )
 
         archived = archiver.copy_to_archive(
             self._work_dir,
             self._main_node,
             None,
+            included,
             [self._work_dir / file for file in files] if files else None,
         )
 

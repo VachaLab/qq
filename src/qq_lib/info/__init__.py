@@ -13,7 +13,7 @@ Rich-based status panels, full job-information views, and compact summaries used
 throughout qq's CLI.
 """
 
-from .informer import Informer
-from .presenter import Presenter
+lazy from .informer import Informer
+lazy from .presenter import Presenter
 
 __all__ = ["Informer", "Presenter"]

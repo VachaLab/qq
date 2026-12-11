@@ -16,6 +16,7 @@ from qq_lib.core.error import QQError
 from qq_lib.properties.info import CFG, Info
 from qq_lib.properties.interpreter import Interpreter
 from qq_lib.properties.job_type import JobType
+from qq_lib.properties.path_pattern import PathPattern
 from qq_lib.properties.resources import Resources
 from qq_lib.properties.resubmit_host import ExplicitHost, InputHost
 from qq_lib.properties.states import NaiveState
@@ -51,7 +52,7 @@ def sample_info(sample_resources):
         stdout_file="stdout.log",
         stderr_file="stderr.log",
         resources=sample_resources,
-        excluded_files=[Path("ignore.txt")],
+        excluded_files=[PathPattern("/shared/storage/ignore.txt")],
         work_dir=Path("/scratch/job_12345.fake.server.com"),
         account="fake-account",
         resubmit_from=[InputHost(), ExplicitHost("node01.fake.server.com")],
@@ -238,18 +239,18 @@ def test_from_dict_roundtrip(sample_info):
     assert reconstructed.work_dir == sample_info.work_dir
 
     # excluded files
-    assert reconstructed.excluded_files == [Path(p) for p in sample_info.excluded_files]
+    assert reconstructed.excluded_files == sample_info.excluded_files
 
 
 def test_from_dict_multiple_excluded_files(sample_info):
-    sample_info.excluded_files.append(Path("excluded2.txt"))
-    sample_info.excluded_files.append(Path("excluded3.txt"))
+    sample_info.excluded_files.append(PathPattern("/shared/storage/excluded2.txt"))
+    sample_info.excluded_files.append(PathPattern("/shared/storage/*.trr"))
 
     # convert to dict and back
     data = sample_info._to_dict()
     reconstructed = Info._from_dict(data)
 
-    assert reconstructed.excluded_files == [Path(p) for p in sample_info.excluded_files]
+    assert reconstructed.excluded_files == sample_info.excluded_files
 
 
 def test_from_dict_empty_excluded(sample_info):
@@ -313,3 +314,66 @@ def test_from_file_missing_required_field(tmp_path):
 
     with pytest.raises(QQError, match=r"Invalid qq info file"):
         Info.from_file(file)
+
+
+def test_from_file_without_permission(tmp_path, sample_info):
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+    file.chmod(0)
+
+    try:
+        with pytest.raises(QQError, match="No permission to read file"):
+            Info.from_file(file)
+    finally:
+        file.chmod(0o644)
+
+
+def test_from_file_that_is_not_text(tmp_path):
+    file = tmp_path / "job.qqinfo"
+    file.write_bytes(b"\xff\xfe\x00binary")
+
+    with pytest.raises(QQError, match="not valid UTF-8"):
+        Info.from_file(file)
+
+
+def test_from_file_with_an_interpreter_written_by_older_qq(tmp_path, sample_info):
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+    data = yaml.safe_load(file.read_text())
+    # older versions of qq stored the interpreter as a plain string
+    data["interpreter"] = "python3 -u"
+    file.write_text(yaml.safe_dump(data))
+
+    assert Info.from_file(file).interpreter == Interpreter.from_str("python3 -u")
+
+
+def test_remote_file_that_cannot_be_parsed(sim, tmp_path):
+    _ = sim
+    file = tmp_path / "job.qqinfo"
+    file.write_text("key: : value")
+
+    with pytest.raises(QQError, match="Could not parse the qq info file"):
+        Info.from_file(file, host="frontend.qqsim")
+
+
+@pytest.mark.parametrize(
+    ("custom_name", "base_name"), [(None, "script.sh"), ("equil", "equil")]
+)
+def test_custom_name_is_kept_in_the_file(tmp_path, sample_info, custom_name, base_name):
+    sample_info.custom_name = custom_name
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+
+    loaded = Info.from_file(file)
+
+    assert loaded.custom_name == custom_name
+    assert loaded.base_name == base_name
+    assert ("custom_name" in yaml.safe_load(file.read_text())) == bool(custom_name)
+
+
+def test_custom_name_that_looks_like_a_number_stays_a_string(tmp_path, sample_info):
+    sample_info.custom_name = "007"
+    file = tmp_path / "job.qqinfo"
+    sample_info.to_file(file)
+
+    assert Info.from_file(file).custom_name == "007"

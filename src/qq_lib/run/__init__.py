@@ -11,7 +11,7 @@ shared and scratch working directories, loop-job archiving, resubmission,
 communication with the batch system, and SIGTERM-safe shutdown.
 """
 
-from .runner import Runner
+lazy from .runner import Runner
 
 __all__ = [
     "Runner",

@@ -40,6 +40,7 @@ fi'
 
 QQ_WITH_ZSH=false
 QQ_WITH_FISH=false
+QQ_INCLUDE_SCRIPTS=false
 QQ_TMP=""
 QQ_RESULTS=""
 
@@ -67,11 +68,12 @@ qq_die() {
 qq_usage() {
     local action="$1"
     if [ "$action" = install ]; then
-        echo "Usage: qq-install.sh [--zsh] [--fish]"
+        echo "Usage: qq-install.sh [--zsh] [--fish] [--include-scripts]"
         echo
         echo "Installs qq ${QQ_VERSION} and sets it up for bash."
-        echo "  --zsh   also set up qq for zsh"
-        echo "  --fish  also set up qq for fish"
+        echo "  --zsh              also set up qq for zsh"
+        echo "  --fish             also set up qq for fish"
+        echo "  --include-scripts  also make the experimental qq scripts available"
     else
         echo "Usage: qq-uninstall.sh"
         echo
@@ -87,6 +89,7 @@ qq_parse_args() {
         case "${action}:${arg}" in
         install:--zsh) QQ_WITH_ZSH=true ;;
         install:--fish) QQ_WITH_FISH=true ;;
+        install:--include-scripts) QQ_INCLUDE_SCRIPTS=true ;;
         *:-h | *:--help)
             qq_usage "$action"
             exit 0
@@ -174,25 +177,39 @@ qq_install_bundle() {
 # Shell configuration files
 # ---------------------------------------------------------------------------
 
+# print the directories of a qq bundle to put on PATH
+qq_path_dirs() {
+    printf '%s\n' "$1"
+    if [ "$QQ_INCLUDE_SCRIPTS" = true ]; then
+        printf '%s\n' "$1/scripts"
+    fi
+}
+
 # print the shell code that puts qq on PATH
 # arguments: bundle directory, "true" to copy qq to the scratch directory
 qq_env_path_posix() {
-    local bundle="$1" scratch="$2"
-    cat <<EOF
-if [[ ":\${PATH}:" != *":${bundle}:"* ]]; then
-    export PATH="\${PATH}:${bundle}"
+    local bundle="$1" scratch="$2" dir
+    while IFS= read -r dir; do
+        cat <<EOF
+if [[ ":\${PATH}:" != *":${dir}:"* ]]; then
+    export PATH="\${PATH}:${dir}"
 fi
 EOF
+    done < <(qq_path_dirs "$bundle")
     if [ "$scratch" = true ]; then
         cat <<EOF
 
 # Copy qq to the scratch directory of this machine, where it starts faster.
 if [ -d "${bundle}" ] && rsync -a --delete --quiet "${bundle}/" "${QQ_SCRATCH_DIR}/" 2>/dev/null; then
-    if [[ ":\${PATH}:" != *":${QQ_SCRATCH_DIR}:"* ]]; then
-        export PATH="${QQ_SCRATCH_DIR}:\${PATH}"
-    fi
-fi
 EOF
+        while IFS= read -r dir; do
+            cat <<EOF
+    if [[ ":\${PATH}:" != *":${dir}:"* ]]; then
+        export PATH="${dir}:\${PATH}"
+    fi
+EOF
+        done < <(qq_path_dirs "$QQ_SCRATCH_DIR")
+        echo "fi"
     fi
 }
 
@@ -279,13 +296,16 @@ qq_write_env_fish() {
     local file="$1" bundle="$2" scratch="$3"
     mkdir -p "$(dirname "$file")"
     {
-        cat <<EOF
-# This file is managed by the qq installer (qq ${QQ_VERSION}). Do not edit it.
+        echo "# This file is managed by the qq installer (qq ${QQ_VERSION}). Do not edit it."
+        local dir
+        while IFS= read -r dir; do
+            cat <<EOF
 
-if not contains -- "${bundle}" \$PATH
-    set -gx PATH \$PATH "${bundle}"
+if not contains -- "${dir}" \$PATH
+    set -gx PATH \$PATH "${dir}"
 end
 EOF
+        done < <(qq_path_dirs "$bundle")
         if [ "$scratch" = true ]; then
             # fish does not understand the ${USER} syntax
             local scratch_dir="${QQ_SCRATCH_DIR//\$\{USER\}/\$USER}"
@@ -293,11 +313,15 @@ EOF
 
 # Copy qq to the scratch directory of this machine, where it starts faster.
 if test -d "${bundle}"; and rsync -a --delete --quiet "${bundle}/" "${scratch_dir}/" 2>/dev/null
-    if not contains -- "${scratch_dir}" \$PATH
-        set -gx PATH "${scratch_dir}" \$PATH
-    end
-end
 EOF
+            while IFS= read -r dir; do
+                cat <<EOF
+    if not contains -- "${dir}" \$PATH
+        set -gx PATH "${dir}" \$PATH
+    end
+EOF
+            done < <(qq_path_dirs "$scratch_dir")
+            echo "end"
         fi
         cat <<EOF
 
@@ -519,6 +543,14 @@ qq_check_home() {
         fi
     fi
 
+    if [ "$QQ_INCLUDE_SCRIPTS" = true ]; then
+        # all qq scripts are in the same directory, so checking one of them is enough
+        local scripts=("${bundle}"/scripts/*)
+        local script="${scripts[0]##*/}"
+        qq_check "$home" "qq scripts" ok \
+            bash -lc "command -v '${script}' >/dev/null && echo ok" || status=1
+    fi
+
     return "$status"
 }
 
@@ -676,6 +708,10 @@ qq_install() {
     local source_bundle
     source_bundle="$(qq_download_release)"
 
+    if [ "$QQ_INCLUDE_SCRIPTS" = true ] && [ ! -d "${source_bundle}/scripts" ]; then
+        qq_die "The qq ${QQ_VERSION} release does not contain the qq scripts."
+    fi
+
     if [ "$QQ_SHARED_BUNDLE" = true ] && [ ! -d "$QQ_MAIN_HOME" ]; then
         qq_die "The main home directory ${QQ_MAIN_HOME} is not available."
     fi
@@ -706,6 +742,7 @@ qq_install() {
     local flags=()
     if [ "$QQ_WITH_ZSH" = true ]; then flags+=(--zsh); fi
     if [ "$QQ_WITH_FISH" = true ]; then flags+=(--fish); fi
+    if [ "$QQ_INCLUDE_SCRIPTS" = true ]; then flags+=(--include-scripts); fi
     local host
     for host in ${QQ_SSH_HOSTS[@]+"${QQ_SSH_HOSTS[@]}"}; do
         echo "--------------------------------------------"
@@ -713,6 +750,9 @@ qq_install() {
     done
 
     qq_print_summary
+    if [ "$QQ_INCLUDE_SCRIPTS" = true ]; then
+        qq_warn "The qq scripts are experimental and not part of core qq. They are largely untested and their functionality can change at any time without any warning or notice."
+    fi
     if [ "$failed" = true ]; then
         qq_error "qq ${QQ_VERSION} was not installed everywhere."
         exit 1

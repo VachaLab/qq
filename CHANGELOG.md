@@ -1,3 +1,43 @@
+## Version 0.15.0
+
+- **BREAKING CHANGE:** As announced in qq v0.14, archive formats now MUST be printf-style patterns.
+- Glob patterns in `--include`, `--exclude`, and `--ignore` are now expanded every time they are used instead of once at submission.
+- Jobs can now be given a custom name at submission using `-n`/`--name` or the `name` qq directive.
+- The official qq scripts are now shipped with qq and can be installed using `--include-scripts`.
+- Scratch root on Karolina and LUMI is now configurable.
+- qq commands start slightly faster.
+- When submitting multiple scripts, `qq submit` now checks that each script is in its own directory, that no directory is inside another one, and that no script is given more than once. If any of these rules is broken, no job is submitted.
+
+### Bug fixes
+
+- Jobs can now be submitted from directories containing a comma in their path.
+- Jobs not requesting CPUs are now properly rejected at submission.
+- Requesting zero nodes on PBS prints a clearer error.
+- Fixed `qq kill --force` potentially not killing the job on Slurm.
+- Allow submission of jobs from directories containing spaces on Slurm.
+- Properly parse `(null)` in Slurm `NodeList` and `AvailableFeatures`.
+- When the number of jobs cannot be collected for a Slurm partition, an error is raised instead of reporting 0 jobs.
+- Values of qq directives on longer lose leading zeros.
+- `qq info` now wraps a node name that is too long to fit on one line instead of cutting it off.
+- `qq sync` can now fetch files in inner directories.
+- When the Slurm configuration cannot be read, qq's default resources are used properly.
+- Fixed the warning about an odd number of allocated CPU threads on LUMI, which showed the number of CPU cores instead.
+- A qq directive with a non-numeric value for a numeric option (e.g. `# qq ncpus eight`) is now rejected at submission with a clear error.
+- The QOS of a user on Slurm is now cached after the first lookup, so checking the availability of partitions no longer calls `sacctmgr` every time.
+- A loop or continuous job is no longer continued if its name differs from the name of the previous job.
+- Jobs no longer fail when an excluded or ignored path points outside the input directory.
+- The standard output and error files of a job are now always transferred back, even if they match an ignored path.
+- `SubmitterFactory` and `Submitter` in `qq_lib` now accept a script path relative to the current directory.
+- The warning about a qq directive specified multiple times in a script is no longer printed if the option is overridden on the command line.
+- `qq sync --archive` and `qq respawn` no longer retry failed file operations.
+- On IT4I and LUMI, a failure to move files into the archive is now reported as a regular error instead of an unexpected one.
+
+### Internal changes
+
+- New test suite including a simulated batch server.
+
+---
+
 ## Version 0.14.0
 
 - **BREAKING CHANGE:** `qq killall` has been removed. Use `qq kill --all` instead.
@@ -7,7 +47,7 @@
 ### New features
 
 - Added the `-r`/`--recursive` option to `qq clear`, `qq go`, `qq info`, `qq kill`, `qq respawn`, `qq sync`, and `qq wipe`. With this option, the command also searches all subdirectories of the directories given with `-d`, or of the current directory if neither `-d` nor a job ID is given.
-    - Subdirectories of a directory containing a qq job are not searched. Nesting qq jobs is not recommended, and skipping such subdirectories prevents reading archived info files of loop jobs.
+  - Subdirectories of a directory containing a qq job are not searched. Nesting qq jobs is not recommended, and skipping such subdirectories prevents reading archived info files of loop jobs.
 - `qq respawn` can now continue a loop job with the next cycle if the archive already contains files for it (for example, when only the submission of the next cycle failed). The user is asked whether to continue or to rerun the failed cycle. Use `--force-continue` or `--force-rerun` to choose without being asked.
 - Added the `--archive` option to `qq sync`. For failed or killed loop jobs, it copies files matching the archive format to the archive and fetches the remaining files to the input directory, as qq does after a successfully finished cycle.
 - qq now warns if a qq directive is specified multiple times in a script. The last value is used.
@@ -80,8 +120,8 @@
 ### New environment variables for loop jobs
 
 - Loop jobs now expose three additional environment variables:
-    - `QQ_LOOP_NEXT`, which specifies the index of the next loop cycle.
-    - `QQ_ARCHIVE_CURRENT` and `QQ_ARCHIVE_NEXT`, which specify strings expected in files archived by qq for the current and the next loop cycles, respectively. If the archive format is not a printf pattern, the values of these variables are empty strings.
+  - `QQ_LOOP_NEXT`, which specifies the index of the next loop cycle.
+  - `QQ_ARCHIVE_CURRENT` and `QQ_ARCHIVE_NEXT`, which specify strings expected in files archived by qq for the current and the next loop cycles, respectively. If the archive format is not a printf pattern, the values of these variables are empty strings.
 
 ### `--include` and `--exclude` revisited
 

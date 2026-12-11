@@ -2,31 +2,33 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 
-import os
-import shlex
-import shutil
-import socket
-import subprocess
-from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
+lazy import os
+lazy import shlex
+lazy import shutil
+lazy import socket
+lazy import subprocess
+lazy from functools import partial
+lazy from pathlib import Path
 
 from qq_lib.batch.interface import BatchInterface
-from qq_lib.batch.pbs.common import parse_multi_pbs_dump_to_dictionaries
 from qq_lib.batch.pbs.node import PBSNode
 from qq_lib.batch.pbs.queue import PBSQueue
-from qq_lib.core.common import equals_normalized, run_with_timeout
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.depend import Depend
-from qq_lib.properties.resources import Resources
+lazy from qq_lib.batch.pbs.common import parse_multi_pbs_dump_to_dictionaries
+lazy from qq_lib.core.common import equals_normalized, run_with_timeout
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.depend import Depend
+lazy from qq_lib.properties.resources import Resources
 
 from .job import PBSJob
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
+
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__)
 
@@ -401,6 +403,29 @@ class PBS(BatchInterface[PBSJob, PBSQueue, PBSNode]):
         # otherwise we fall back to the default implementation
         logger.debug(f"Listing a directory '{directory}' on '{host}'.")
         return super().list_remote_dir(host, directory)
+
+    @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        patterns = list(patterns)
+        if (
+            host is not None
+            and host != socket.getfqdn()
+            and cls._using_shared_storage()
+            # the patterns can be expanded locally only if they point to directories visible here,
+            # otherwise the expansion would silently match nothing
+            and all(p.base_dir().is_dir() for p in patterns if p.is_glob())
+        ):
+            logger.debug(f"Expanding patterns {patterns} on shared storage.")
+            try:
+                return cls._expand_patterns_locally(patterns)
+            except QQError as e:
+                # unlike other operations on shared storage, a failed expansion does not
+                # disable shared storage, since the patterns may point anywhere
+                logger.debug(f"{e}. Falling back to expanding on '{host}'.")
+
+        return super().expand_patterns(host, patterns)
 
     @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:
@@ -799,7 +824,7 @@ class PBS(BatchInterface[PBSJob, PBSQueue, PBSNode]):
         trans_res = []
 
         # sanity checking per-chunk resources
-        if not res.nnodes:
+        if res.nnodes is None:
             raise QQError(
                 "Attribute 'nnodes' should not be undefined. This is a bug, please report it"
             )

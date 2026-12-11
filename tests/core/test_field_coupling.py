@@ -4,6 +4,8 @@
 
 from dataclasses import dataclass
 
+import pytest
+
 from qq_lib.core.field_coupling import FieldCoupling, HasCouplingMethods, coupled_fields
 
 
@@ -461,3 +463,8 @@ def test_field_coupling_enforce_does_not_change_uncoupled_fields():
     # uncoupled fields must remain untouched
     assert instance.extra1 == "keep1"
     assert instance.extra2 == "keep2"
+
+
+def test_coupling_needs_at_least_two_fields():
+    with pytest.raises(ValueError, match="at least two fields"):
+        FieldCoupling("ncpus")

@@ -8,15 +8,19 @@ This module defines the `Resources` dataclass, which captures all CPU, GPU,
 memory, storage, walltime, and property requirements associated with a qq job.
 """
 
-import re
 from dataclasses import asdict, dataclass, fields
+lazy import re
 
-from qq_lib.core.common import equals_normalized, wdhms_to_hhmmss
-from qq_lib.core.error import QQError
-from qq_lib.core.field_coupling import FieldCoupling, HasCouplingMethods, coupled_fields
+from qq_lib.core.field_coupling import (
+    FieldCoupling,
+    HasCouplingMethods,
+    coupled_fields,
+)
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.common import equals_normalized, wdhms_to_hhmmss
+lazy from qq_lib.core.error import QQError
 
-from .size import Size
+lazy from .size import Size
 
 logger = get_logger(__name__)
 
@@ -127,6 +131,11 @@ class Resources(HasCouplingMethods):
             ngpus = int(ngpus)
         if isinstance(ngpus_per_node, str):
             ngpus_per_node = int(ngpus_per_node)
+
+        # a job needs at least one CPU core
+        for name, value in (("ncpus", ncpus), ("ncpus-per-node", ncpus_per_node)):
+            if value is not None and value < 1:
+                raise QQError(f"Attribute '{name}' must be at least 1, not {value}")
 
         # set attributes
         self.nnodes = nnodes

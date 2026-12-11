@@ -17,10 +17,10 @@ It provides:
   normalized metadata to the rest of qq.
 """
 
-from .job import SlurmJob
-from .node import SlurmNode
-from .queue import SlurmQueue
-from .slurm import Slurm
+lazy from .job import SlurmJob
+lazy from .node import SlurmNode
+lazy from .queue import SlurmQueue
+lazy from .slurm import Slurm
 
 __all__ = [
     "Slurm",

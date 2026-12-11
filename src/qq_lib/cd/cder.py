@@ -4,15 +4,15 @@
 
 from typing import TYPE_CHECKING
 
-from qq_lib.batch.interface import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.batch.interface import (
     AnyBatchClass,
     BatchInterface,
     BatchJobInterface,
     BatchNodeInterface,
     BatchQueueInterface,
 )
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.error import QQError
 
 if TYPE_CHECKING:
     from pathlib import Path

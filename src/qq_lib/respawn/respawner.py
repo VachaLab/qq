@@ -1,19 +1,19 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import copy
 from typing import TYPE_CHECKING
+lazy import copy
 
-from qq_lib.archive.archiver import Archiver
-from qq_lib.clear import Clearer
-from qq_lib.core.common import construct_loop_job_name
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.operator import Operator
-from qq_lib.properties.depend import filter_dependencies
-from qq_lib.properties.states import RealState
-from qq_lib.submit import Submitter
-from qq_lib.wipe import Wiper
+lazy from qq_lib.archive.archiver import Archiver
+lazy from qq_lib.clear import Clearer
+lazy from qq_lib.core.common import construct_loop_job_name
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
+lazy from qq_lib.properties.depend import filter_dependencies
+lazy from qq_lib.properties.states import RealState
+lazy from qq_lib.submit import Submitter
+lazy from qq_lib.wipe import Wiper
 
 if TYPE_CHECKING:
     from qq_lib.info import Informer
@@ -235,7 +235,7 @@ class Respawner(Operator):
 
         logger.warning(
             f"Working directory '{work_dir}' on '{main_node}' still exists and was not removed. "
-            "It may contain files that were not copied to the archive or directory. Check it and remove it manually."
+            "It may contain files that were not copied to the archive or input directory. Check it and remove it manually."
         )
 
     def _archive_runtime_files(self, informer: Informer) -> None:
@@ -257,17 +257,18 @@ class Respawner(Operator):
             input_machine=informer.info.input_machine,
             input_dir=informer.info.input_dir,
             batch_system=informer.batch_system,
-            included_files=informer.info.included_files,
             excluded_files=informer.info.excluded_files,
             ignored_files=informer.info.ignored_files,
+            # qq respawn is run interactively, so the user can retry it if it fails
+            retry=False,
         )
 
         logger.info(f"Archiving qq runtime files from cycle '{loop_info.current}'.")
         archiver.archive_runtime_files(
             # we need to escape the '+' character
-            construct_loop_job_name(
-                informer.info.script_name, loop_info.current
-            ).replace("+", "\\+"),
+            construct_loop_job_name(informer.info.base_name, loop_info.current).replace(
+                "+", "\\+"
+            ),
             loop_info.current,
         )
 
@@ -302,6 +303,7 @@ class Respawner(Operator):
             job_type=informer.info.job_type,
             resources=informer.info.resources,
             loop_info=loop_info,
+            # patterns are passed on unexpanded, so they are expanded again by the new job
             exclude=[str(x) for x in informer.info.excluded_files],
             include=[str(x) for x in informer.info.included_files],
             ignore=[str(x) for x in informer.info.ignored_files],
@@ -311,4 +313,5 @@ class Respawner(Operator):
             server=informer.info.server,
             interpreter=informer.info.interpreter,
             resubmit_from=informer.info.resubmit_from,
+            name=informer.info.custom_name,
         )

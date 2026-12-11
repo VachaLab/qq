@@ -10,7 +10,7 @@ availability, routing relationships, limits such as walltime and node caps, and
 optional administrative comments.
 """
 
-from .presenter import QueuesPresenter
+lazy from .presenter import QueuesPresenter
 
 __all__ = [
     "QueuesPresenter",

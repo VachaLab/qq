@@ -8,7 +8,7 @@ This module provides the `Archiver` class, which coordinates the movement
 of files between working directory and the job archive.
 """
 
-from .archiver import Archiver
+lazy from .archiver import Archiver
 
 __all__ = [
     "Archiver",

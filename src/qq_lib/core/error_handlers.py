@@ -10,12 +10,12 @@ unsuitable jobs, job-ID mismatches, general failures, and ignorable errors,
 and exit with appropriate qq exit codes when necessary.
 """
 
-import sys
 from typing import TYPE_CHECKING, NoReturn
+lazy import sys
 
-from .config import CFG
-from .error import QQNotSuitableError, terminate
 from .logger import get_logger
+lazy from .config import CFG
+lazy from .error import QQNotSuitableError, terminate
 
 if TYPE_CHECKING:
     from qq_lib.core.command_runner import CommandRunner

@@ -1,21 +1,26 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import getpass
-import os
-import shutil
-from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
+lazy import getpass
+lazy import os
+lazy import shutil
+lazy from pathlib import Path
 
-from qq_lib.batch.interface import BatchInterface
 from qq_lib.batch.slurm import Slurm
-from qq_lib.batch.slurm.queue import SlurmQueue
-from qq_lib.core.common import equals_normalized
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.properties.resources import Resources
-from qq_lib.properties.resubmit_host import ResubmitHost, WorkHost
+lazy from qq_lib.batch.interface import BatchInterface
+lazy from qq_lib.batch.slurm.queue import SlurmQueue
+lazy from qq_lib.core.common import equals_normalized
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.properties.resources import Resources
+lazy from qq_lib.properties.resubmit_host import ResubmitHost, WorkHost
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from qq_lib.properties.path_pattern import PathPattern
 
 logger = get_logger(__name__)
 
@@ -52,8 +57,12 @@ class SlurmIT4I(Slurm):
                 user if attempt == 0 else f"{user}{attempt + 1}"
             )  # appended number is 2 for the second attempt
 
-            scratch = Path(
-                f"/scratch/project/{account.lower()}/{user_component}/qq-jobs/job_{job_id}"
+            scratch = (
+                Path(CFG.slurm_it4i_options.scratch_root)
+                / account.lower()
+                / user_component
+                / "qq-jobs"
+                / f"job_{job_id}"
             )
 
             try:
@@ -118,6 +127,14 @@ class SlurmIT4I(Slurm):
             raise QQError(f"Could not list a directory '{directory}': {e}") from e
 
     @classmethod
+    def expand_patterns(
+        cls, host: str | None, patterns: Iterable[PathPattern]
+    ) -> list[Path]:
+        # files are always on shared storage
+        _ = host
+        return cls._expand_patterns_locally(list(patterns))
+
+    @classmethod
     def delete_remote_dir(cls, host: str, directory: Path) -> None:
         # directory is always on shared storage
         _ = host
@@ -138,7 +155,10 @@ class SlurmIT4I(Slurm):
         # always on shared storage
         _ = host
         for src, dst in zip(files, moved_files):
-            shutil.move(str(src), str(dst))
+            try:
+                shutil.move(str(src), str(dst))
+            except Exception as e:
+                raise QQError(f"Could not move file '{src}' to '{dst}': {e}") from e
 
     @classmethod
     def sync_with_exclusions(

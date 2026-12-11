@@ -9,14 +9,14 @@ Rich-based output. Loggers automatically adapt to qq's debug mode, support
 optional timestamps, and apply standardized styling across the codebase.
 """
 
-import logging
-import os
-import sys
+lazy import logging
+lazy import os
+lazy import sys
 
-from rich.console import Console
-from rich.logging import RichHandler
+lazy from rich.console import Console
+lazy from rich.logging import RichHandler
 
-from .config import CFG
+lazy from .config import CFG
 
 
 def get_logger(name: str, show_time: bool = False) -> logging.Logger:

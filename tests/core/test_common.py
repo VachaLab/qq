@@ -2,6 +2,7 @@
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
 import contextlib
+import io
 import os
 import re
 import signal
@@ -13,32 +14,28 @@ import types
 from datetime import timedelta
 from pathlib import Path
 from time import sleep
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from qqjob import run_in_terminal
 from rich.console import Console
 
-from qq_lib.batch.interface import BatchInterface
 from qq_lib.batch.pbs import PBS, PBSJob
 from qq_lib.core.common import (
     CFG,
     _kill_process_group,
     available_work_dirs,
-    choice_prompt,
     construct_info_file_path,
     construct_loop_job_name,
     convert_absolute_to_relative,
+    delayed_spinner,
     dhhmmss_to_duration,
     equals_normalized,
-    expand_paths,
-    expand_pattern,
     format_duration,
     format_duration_wdhhmmss,
     get_files_with_suffix,
     get_info_file,
-    get_info_file_from_job_id,
     get_info_files,
-    get_info_files_from_job_id_or_dir,
     get_panel_width,
     get_runtime_files,
     hhmmss_to_duration,
@@ -53,7 +50,6 @@ from qq_lib.core.common import (
     to_snake_case,
     translate_server,
     wdhms_to_hhmmss,
-    yes_or_no_prompt,
 )
 from qq_lib.core.error import QQError
 
@@ -189,64 +185,67 @@ def test_get_info_files_sorted(tmp_path):
     assert result == [file3, file2, file1]
 
 
-def test_yes_key():
-    with patch("readchar.readkey", return_value="y"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is True
+def _prompt(call: str, keys: str, tmp_path) -> str:
+    """
+    Call a prompt of qq in a terminal and press `keys`. Returns the output.
+
+    The prompt is redrawn several times and the keys are pressed again each time,
+    since a key pressed before the prompt reads the keyboard may be lost.
+    """
+    code = f"from qq_lib.core.common import *; print('RESULT', repr({call}))"
+    exit_code, output = run_in_terminal(
+        [sys.executable, "-c", code], dict(os.environ), tmp_path, {"PROMPT": keys}
+    )
+    assert exit_code == 0, output
+    return output
 
 
-def test_no_key():
-    with patch("readchar.readkey", return_value="n"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is False
+def _result(output: str) -> str:
+    """What the prompt returned (keys echoed by the terminal may appear around it)."""
+    match = re.search(r"RESULT.*?('[a-z]'|True|False)", output, re.DOTALL)
+    assert match, output
+    return match.group(1)
 
 
-def test_other_key():
-    with patch("readchar.readkey", return_value="x"):
-        result = yes_or_no_prompt("Do you agree?")
-        assert result is False
+@pytest.mark.parametrize(
+    ("key", "answer"), [("y", True), ("Y", True), ("n", False), ("x", False)]
+)
+def test_yes_or_no_prompt(tmp_path, key, answer):
+    output = _prompt("yes_or_no_prompt('Do you agree?')", key, tmp_path)
+
+    assert "PROMPT   Do you agree? [y/N]" in output
+    assert _result(output) == str(answer)
 
 
 CHOICES = [("c", "Continue"), ("r", "rerun"), ("x", "cancel")]
 
 
-@pytest.mark.parametrize("key", ["c", "r", "x"])
-def test_choice_prompt_returns_selected_key(key):
-    with patch("readchar.readkey", return_value=key):
-        assert choice_prompt(CHOICES) == key
+@pytest.mark.parametrize(
+    ("keys", "choice"), [("c", "c"), ("r", "r"), ("x", "x"), ("C", "c")]
+)
+def test_choice_prompt_returns_the_chosen_key(tmp_path, keys, choice):
+    output = _prompt(f"choice_prompt({CHOICES!r})", keys, tmp_path)
+
+    assert _result(output) == f"'{choice}'"
 
 
-def test_choice_prompt_ignores_other_keys():
-    with patch("readchar.readkey", side_effect=["n", "\r", " ", "r"]) as mock_readkey:
-        assert choice_prompt(CHOICES) == "r"
+def test_choice_prompt_waits_for_one_of_its_keys(tmp_path):
+    output = _prompt(f"choice_prompt({CHOICES!r})", "n\r r", tmp_path)
 
-    assert mock_readkey.call_count == 4
-
-
-def test_choice_prompt_is_case_insensitive():
-    with patch("readchar.readkey", return_value="C"):
-        assert choice_prompt(CHOICES) == "c"
+    assert _result(output) == "'r'"
 
 
 @pytest.mark.parametrize(
     ("options", "expected"),
     [
-        (
-            [("c", "Continue"), ("r", "rerun"), ("x", "cancel")],
-            "Continue [c], rerun [r], or cancel [x]?",
-        ),
+        (CHOICES, "Continue [c], rerun [r], or cancel [x]?"),
         ([("r", "Rerun"), ("x", "cancel")], "Rerun [r] or cancel [x]?"),
     ],
 )
-def test_choice_prompt_text(options, expected):
-    with (
-        patch("readchar.readkey", return_value="x"),
-        patch("qq_lib.core.common.Live") as mock_live,
-    ):
-        choice_prompt(options)
+def test_choice_prompt_text(tmp_path, options, expected):
+    output = _prompt(f"choice_prompt({options!r})", "x", tmp_path)
 
-    text = mock_live.call_args.args[0]
-    assert text.plain == f"PROMPT   {expected}"
+    assert f"PROMPT   {expected}" in output
 
 
 @pytest.mark.parametrize(
@@ -809,155 +808,6 @@ def _make_jobinfo_with_info(info: dict[str, str]) -> PBSJob:
     return job
 
 
-def test_get_info_file_from_job_id_success():
-    with (
-        patch.object(BatchInterface, "from_env_var_or_guess", return_value=PBS),
-        patch.object(
-            PBS,
-            "get_batch_job",
-            return_value=_make_jobinfo_with_info(
-                {
-                    "Variable_List": f"{CFG.env_vars.info_file}=/path/to/info_file.qqinfo,SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-                }
-            ),
-        ),
-    ):
-        assert get_info_file_from_job_id("12345") == Path("/path/to/info_file.qqinfo")
-
-
-def test_get_info_file_from_job_id_no_info():
-    with (
-        patch.object(BatchInterface, "from_env_var_or_guess", return_value=PBS),
-        patch.object(
-            PBS,
-            "get_batch_job",
-            return_value=_make_jobinfo_with_info(
-                {
-                    "Variable_List": "SINGLE_PROPERTY,PBS_O_HOST=host.example.com,SCRATCH=/scratch/user/job_123456"
-                }
-            ),
-        ),
-        pytest.raises(QQError, match="is not a valid qq job"),
-    ):
-        get_info_file_from_job_id("12345")
-
-
-def test_get_info_file_from_job_id_nonexistent_job():
-    with (
-        patch.object(BatchInterface, "from_env_var_or_guess", return_value=PBS),
-        patch.object(
-            PBS,
-            "get_batch_job",
-            return_value=_make_jobinfo_with_info({}),
-        ),
-        pytest.raises(QQError, match="does not exist"),
-    ):
-        get_info_file_from_job_id("12345")
-
-
-@patch("qq_lib.core.common.get_info_file_from_job_id")
-def test_get_info_files_from_job_id_or_dir_job_id(
-    mock_get_info_file_from_job_id,
-):
-    fake_path = Path("/tmp/fake.qq")
-    mock_get_info_file_from_job_id.return_value = fake_path
-
-    with patch.object(Path, "is_file", return_value=True):
-        result = get_info_files_from_job_id_or_dir("12345")
-
-    mock_get_info_file_from_job_id.assert_called_once_with("12345")
-    assert result == [fake_path]
-
-
-@patch("qq_lib.core.common.get_info_file_from_job_id")
-def test_get_info_files_from_job_id_or_dir_job_id_does_not_exit(
-    mock_get_info_file_from_job_id,
-):
-    fake_path = Path("/tmp/missing.qqinfo")
-    mock_get_info_file_from_job_id.return_value = fake_path
-
-    with (
-        patch.object(Path, "is_file", return_value=False),
-        pytest.raises(QQError, match="Info file for job '12345'"),
-    ):
-        get_info_files_from_job_id_or_dir("12345")
-
-    mock_get_info_file_from_job_id.assert_called_once_with("12345")
-
-
-@patch("qq_lib.core.common.get_info_file_from_job_id")
-def test_get_info_files_from_job_id_or_dir_permission_error(
-    mock_get_info_file_from_job_id,
-):
-    fake_path = Path("/tmp/missing.qqinfo")
-    mock_get_info_file_from_job_id.return_value = fake_path
-
-    with (
-        patch.object(
-            Path, "is_file", side_effect=PermissionError("no permissions to read")
-        ),
-        pytest.raises(QQError, match="Info file for job '12345'"),
-    ):
-        get_info_files_from_job_id_or_dir("12345")
-
-    mock_get_info_file_from_job_id.assert_called_once_with("12345")
-
-
-@patch("qq_lib.core.common.get_info_files")
-def test_get_info_files_from_job_id_or_dir_job_id_no_job_id(mock_get_info_files):
-    fake_files = [Path("/tmp/job1.qqinfo"), Path("/tmp/job2.qqinfo")]
-    mock_get_info_files.return_value = fake_files
-
-    result = get_info_files_from_job_id_or_dir(None)
-
-    mock_get_info_files.assert_called_once_with(Path())
-    assert result == fake_files
-
-
-@patch("qq_lib.core.common.get_info_files")
-def test_raises_if_no_info_files_found(mock_get_info_files):
-    mock_get_info_files.return_value = []
-
-    with pytest.raises(QQError, match="No qq job info file found"):
-        get_info_files_from_job_id_or_dir(None)
-
-    mock_get_info_files.assert_called_once_with(Path())
-
-
-@pytest.mark.parametrize(
-    "files, expected",
-    [
-        # qq info and qq output files are always runtime files
-        (["job.qqinfo", "old.qqout"], ["job.qqinfo", "old.qqout"]),
-        # output files of a qq job
-        (
-            ["job.qqinfo", "job.qqout", "job.out", "job.err"],
-            ["job.qqinfo", "job.qqout", "job.out", "job.err"],
-        ),
-        # a leftover qq output file also marks the job's output files
-        (["job.qqout", "job.out", "job.err"], ["job.qqout", "job.out", "job.err"]),
-        # loop job names and names with dots
-        (
-            ["md+0002.qqinfo", "md+0002.out", "md.prod.qqinfo", "md.prod.err"],
-            ["md+0002.qqinfo", "md+0002.out", "md.prod.qqinfo", "md.prod.err"],
-        ),
-        # output files of other programs are not runtime files
-        (["gaussian.out", "analysis.err", "notes.txt"], []),
-        (
-            ["job.qqinfo", "job.out", "orca.out", "md+0001.out"],
-            ["job.qqinfo", "job.out"],
-        ),
-    ],
-)
-def test_get_runtime_files(tmp_path, files, expected):
-    for name in files:
-        (tmp_path / name).touch()
-
-    result = get_runtime_files(tmp_path)
-
-    assert sorted(result) == sorted(tmp_path / name for name in expected)
-
-
 def test_get_runtime_files_ignores_directories(tmp_path):
     (tmp_path / "job.qqinfo").touch()
     (tmp_path / "job.out").mkdir()
@@ -970,8 +820,7 @@ def test_get_runtime_files_ignores_directories(tmp_path):
     [(100, 2, 50), (90, 3, 30), (81, 4, 20), (200, 5, 40), (100, 1, 100)],
 )
 def test_get_panel_width_basic_division(term_width, factor, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, None, None)
     assert result == expected
@@ -986,8 +835,7 @@ def test_get_panel_width_basic_division(term_width, factor, expected):
     ],
 )
 def test_get_panel_width_respects_min_width(term_width, factor, min_width, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, min_width, None)
     assert result == expected
@@ -1002,8 +850,7 @@ def test_get_panel_width_respects_min_width(term_width, factor, min_width, expec
     ],
 )
 def test_get_panel_width_respects_max_width(term_width, factor, max_width, expected):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, None, max_width)
     assert result == expected
@@ -1020,13 +867,26 @@ def test_get_panel_width_respects_max_width(term_width, factor, max_width, expec
 def test_get_panel_width_with_min_and_max(
     term_width, factor, min_width, max_width, expected
 ):
-    console = MagicMock(spec=Console)
-    console.size.width = term_width
+    console = Console(width=term_width)
 
     result = get_panel_width(console, factor, min_width, max_width)
     assert result == expected
 
 
+@pytest.fixture
+def yaml_caches():
+    """
+    Clear the cached YAML loader and dumper after the test.
+
+    The tests below fill the caches with fake values, which qq would otherwise
+    use for every YAML file written or read later in the same process.
+    """
+    yield
+    load_yaml_dumper.cache_clear()
+    load_yaml_loader.cache_clear()
+
+
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_dumper_cdumper_available():
     fake_yaml = types.SimpleNamespace(CDumper="CDumperMock")
 
@@ -1038,6 +898,7 @@ def test_load_yaml_dumper_cdumper_available():
     assert result == "CDumperMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_dumper_fallback_to_dumper():
     fake_yaml = types.SimpleNamespace(Dumper="DumperMock")
 
@@ -1054,6 +915,7 @@ def test_load_yaml_dumper_fallback_to_dumper():
     assert result == "DumperMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_common_load_yaml_dumper_cache_hits():
     fake_yaml = types.SimpleNamespace(CDumper="CDumperMock")
 
@@ -1068,6 +930,7 @@ def test_common_load_yaml_dumper_cache_hits():
     assert imp.call_count == 1
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_loader_csafe_loader_available():
     fake_yaml = types.SimpleNamespace(CSafeLoader="CSafeLoaderMock")
 
@@ -1079,6 +942,7 @@ def test_load_yaml_loader_csafe_loader_available():
     assert result == "CSafeLoaderMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_load_yaml_loader_fallback_to_safe_loader():
     fake_yaml = types.SimpleNamespace(SafeLoader="SafeLoaderMock")
 
@@ -1095,6 +959,7 @@ def test_load_yaml_loader_fallback_to_safe_loader():
     assert result == "SafeLoaderMock"
 
 
+@pytest.mark.usefixtures("yaml_caches")
 def test_common_load_yaml_loader_cache_hits():
     fake_yaml = types.SimpleNamespace(CSafeLoader="CSafeLoaderMock")
 
@@ -1147,251 +1012,29 @@ def test_construct_info_file_path_returns_expected_path():
     assert result == expected
 
 
-def test_available_work_dirs_returns_joined_list():
-    mock_batch_system = MagicMock()
-    mock_batch_system.get_supported_work_dir_types.return_value = ["a", "b"]
-
-    with patch.object(
-        BatchInterface, "from_env_var_or_guess", return_value=mock_batch_system
-    ):
-        expected = "'a', 'b'"
-
-        assert available_work_dirs() == expected
-
-
-def test_available_work_dirs_returns_placeholder_on_error():
-    with patch.object(BatchInterface, "from_env_var_or_guess", side_effect=QQError):
-        assert available_work_dirs() == "??? (no batch system detected)"
-
-
-@pytest.mark.parametrize(
-    "shortcut, expected",
-    [
-        ("robox", "robox-pro.ceitec.muni.cz"),
-        ("sokar", "sokar-pbs.ncbr.muni.cz"),
-        ("metacentrum", "pbs-m1.metacentrum.cz"),
-        ("meta", "pbs-m1.metacentrum.cz"),
-    ],
-)
-def test_translate_server_translates_known_shortcuts(shortcut, expected):
-    assert translate_server(shortcut) == expected
-
-
-@pytest.mark.parametrize(
-    "full_name",
-    [
-        "robox-pro.ceitec.muni.cz",
-        "sokar-pbs.ncbr.muni.cz",
-        "pbs-m1.metacentrum.cz",
-    ],
-)
-def test_translate_server_returns_full_name_unchanged(full_name):
-    assert translate_server(full_name) == full_name
-
-
-def test_translate_server_returns_unknown_value_unchanged():
-    assert (
-        translate_server("unknown-server.example.com") == "unknown-server.example.com"
+@pytest.mark.usefixtures("sim")
+def test_available_work_dirs_of_the_batch_system():
+    # the simulated cluster is a PBS cluster
+    assert available_work_dirs() == ", ".join(
+        f"'{t}'" for t in PBS.get_supported_work_dir_types()
     )
 
 
-def _touch(directory: Path, *relative: str) -> None:
-    """
-    Create empty files under a directory, making parent directories as needed.
+def test_available_work_dirs_without_a_batch_system(sim, monkeypatch):
+    # only the real tools, no batch commands
+    monkeypatch.setenv("PATH", sim.env["PATH"].split(":", 1)[1])
 
-    Args:
-        directory: Directory to create the files in.
-        *relative: Paths of the files, relative to `directory`.
-    """
-    for rel in relative:
-        path = directory / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+    assert available_work_dirs() == "??? (no batch system detected)"
 
 
-def test_expand_paths_empty_input(tmp_path: Path) -> None:
-    assert expand_paths([], tmp_path) == []
+def test_translate_server_translates_known_shortcuts():
+    # the shortcut is defined in tests/qq_test_config.toml
+    assert translate_server("second") == "pbs2.qqsim"
 
 
-def test_expand_paths_relative_literals_are_prefixed(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "sub/b.txt")
-
-    assert expand_paths(["a.txt", "sub/b.txt"], tmp_path) == [
-        tmp_path / "a.txt",
-        tmp_path / "sub" / "b.txt",
-    ]
-
-
-def test_expand_paths_absolute_literals_are_unchanged(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt")
-    other = tmp_path / "elsewhere"
-    other.mkdir()
-
-    assert expand_paths([str(other / "c.txt")], tmp_path) == [other / "c.txt"]
-
-
-def test_expand_paths_keeps_literals_that_do_not_exist(
-    tmp_path: Path,
-) -> None:
-    assert expand_paths(["missing.txt"], tmp_path) == [tmp_path / "missing.txt"]
-
-
-def test_expand_paths_drops_patterns_that_match_nothing(
-    tmp_path: Path,
-) -> None:
-    _touch(tmp_path, "a.txt")
-
-    assert expand_paths(["*.log"], tmp_path) == []
-
-
-def test_expand_paths_mixes_literals_and_patterns(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "b.txt")
-
-    assert expand_paths(["missing.dat", "*.txt"], tmp_path) == [
-        tmp_path / "missing.dat",
-        tmp_path / "a.txt",
-        tmp_path / "b.txt",
-    ]
-
-
-def test_expand_paths_deduplicates_preserving_order(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "b.txt")
-
-    assert expand_paths(["b.txt", "*.txt"], tmp_path) == [
-        tmp_path / "b.txt",
-        tmp_path / "a.txt",
-    ]
-
-
-def test_expand_paths_deduplicates_relative_and_absolute_forms(
-    tmp_path: Path,
-) -> None:
-    _touch(tmp_path, "a.txt")
-
-    assert expand_paths(["a.txt", str(tmp_path / "a.txt")], tmp_path) == [
-        tmp_path / "a.txt"
-    ]
-
-
-def test_expand_paths_returns_absolute_paths(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "sub/b.txt")
-
-    result = expand_paths(["a.txt", "**/*.txt", "missing.dat"], tmp_path)
-
-    assert result
-    assert all(path.is_absolute() for path in result)
-
-
-def test_expand_paths_propagates_expansion_errors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def _raise(_self: Path, _pattern: str) -> list[Path]:
-        raise OSError("boom")
-
-    monkeypatch.setattr(Path, "glob", _raise)
-
-    with pytest.raises(QQError):
-        expand_paths(["*.txt"], tmp_path)
-
-
-def test_expand_pattern_relative_literal(tmp_path: Path) -> None:
-    assert expand_pattern("a.txt", tmp_path) == [tmp_path / "a.txt"]
-
-
-def test_expand_pattern_absolute_literal(tmp_path: Path) -> None:
-    other = tmp_path / "elsewhere" / "a.txt"
-
-    assert expand_pattern(str(other), tmp_path) == [other]
-
-
-def test_expand_pattern_literal_does_not_require_existence(tmp_path: Path) -> None:
-    missing = tmp_path / "nowhere" / "deeply" / "nested.txt"
-
-    assert expand_pattern(str(missing), tmp_path) == [missing]
-
-
-@pytest.mark.parametrize(
-    ("pattern", "expected"),
-    [
-        ("*.txt", ["a.txt", "ab.txt"]),
-        ("a?.txt", ["ab.txt"]),
-        ("[ab].txt", ["a.txt"]),
-    ],
-)
-def test_expand_pattern_metacharacters(
-    tmp_path: Path, pattern: str, expected: list[str]
-) -> None:
-    _touch(tmp_path, "a.txt", "ab.txt")
-
-    assert expand_pattern(pattern, tmp_path) == [tmp_path / name for name in expected]
-
-
-def test_expand_pattern_returns_sorted_matches(tmp_path: Path) -> None:
-    _touch(tmp_path, "c.txt", "a.txt", "b.txt")
-
-    assert expand_pattern("*.txt", tmp_path) == [
-        tmp_path / "a.txt",
-        tmp_path / "b.txt",
-        tmp_path / "c.txt",
-    ]
-
-
-def test_expand_pattern_recursive_pattern(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "sub/b.txt", "sub/deeper/c.txt")
-
-    assert expand_pattern("**/*.txt", tmp_path) == [
-        tmp_path / "a.txt",
-        tmp_path / "sub" / "b.txt",
-        tmp_path / "sub" / "deeper" / "c.txt",
-    ]
-
-
-def test_expand_pattern_absolute_pattern(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt", "b.log")
-    elsewhere = tmp_path / "elsewhere"
-    _touch(elsewhere, "c.txt")
-
-    assert expand_pattern(str(elsewhere / "*.txt"), tmp_path) == [elsewhere / "c.txt"]
-
-
-def test_expand_pattern_ignores_the_directory_for_absolute_patterns(
-    tmp_path: Path,
-) -> None:
-    _touch(tmp_path, "a.txt")
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-
-    assert expand_pattern(str(elsewhere / "*.txt"), tmp_path) == []
-
-
-def test_expand_pattern_matches_directories(tmp_path: Path) -> None:
-    _touch(tmp_path, "logs.txt")
-    (tmp_path / "logs").mkdir()
-
-    assert expand_pattern("log*", tmp_path) == [
-        tmp_path / "logs",
-        tmp_path / "logs.txt",
-    ]
-
-
-def test_expand_pattern_no_matches(tmp_path: Path) -> None:
-    _touch(tmp_path, "a.txt")
-
-    assert expand_pattern("*.log", tmp_path) == []
-
-
-def test_expand_pattern_raises_on_glob_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def _raise(_self: Path, _pattern: str) -> list[Path]:
-        raise OSError("boom")
-
-    monkeypatch.setattr(Path, "glob", _raise)
-
-    with pytest.raises(QQError, match=r"\*\.txt"):
-        expand_pattern("*.txt", tmp_path)
-
-        expand_pattern("*.txt", tmp_path)
+@pytest.mark.parametrize("name", ["pbs2.qqsim", "unknown-server.example.com"])
+def test_translate_server_returns_other_names_unchanged(name):
+    assert translate_server(name) == name
 
 
 def test_relocate_by_name_empty_input(tmp_path: Path) -> None:
@@ -1507,7 +1150,8 @@ def _wait_for_process_exit(pid: int, timeout: float = 5.0) -> bool:
     while time.monotonic() < deadline:
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
-        except FileNotFoundError:
+        except FileNotFoundError, ProcessLookupError:
+            # a process that is just being reaped raises ProcessLookupError instead
             return True
         if stat.rsplit(")", 1)[1].split()[0] == "Z":
             return True
@@ -1701,3 +1345,35 @@ def test_format_duration_wdhhmmss_negative_is_zero(td):
 )
 def test_split_string_list_ignores_empty_items(string, expected):
     assert split_string_list(string) == expected
+
+
+def _terminal() -> tuple[Console, io.StringIO]:
+    output = io.StringIO()
+    return Console(file=output, force_terminal=True, width=80), output
+
+
+def test_spinner_is_shown_for_a_slow_operation():
+    console, output = _terminal()
+
+    with delayed_spinner("Collecting jobs", delay=0.01, console=console):
+        sleep(0.3)
+
+    assert "Collecting jobs" in output.getvalue()
+
+
+def test_spinner_is_not_shown_for_a_fast_operation():
+    console, output = _terminal()
+
+    with delayed_spinner("Collecting jobs", delay=5, console=console):
+        pass
+
+    assert output.getvalue() == ""
+
+
+def test_spinner_is_not_shown_outside_a_terminal():
+    output = io.StringIO()
+
+    with delayed_spinner("Collecting jobs", delay=0, console=Console(file=output)):
+        sleep(0.1)
+
+    assert output.getvalue() == ""

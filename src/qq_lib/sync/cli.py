@@ -1,33 +1,32 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
+lazy import re
 
 import click
-from rich.console import Console
+lazy from rich.console import Console
 
 from qq_lib.core.click_format import QQOperatorCommand
-from qq_lib.core.command_runner import CommandRunner
 from qq_lib.core.config import CFG
-from qq_lib.core.error import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.command_runner import CommandRunner
+lazy from qq_lib.core.error import (
     QQError,
     QQNotSuitableError,
 )
-from qq_lib.core.error_handlers import (
+lazy from qq_lib.core.error_handlers import (
     handle_general_qq_error,
     handle_not_suitable_error,
 )
-from qq_lib.core.logger import get_logger
 
-from .syncer import Syncer
+lazy from .syncer import Syncer
 
 if TYPE_CHECKING:
     from qq_lib.info.informer import Informer
 
 logger = get_logger(__name__)
-console = Console()
 
 
 @click.command(
@@ -159,7 +158,7 @@ def _sync_job(
     """
 
     syncer = Syncer.from_informer(informer)
-    syncer.print_info(console)
+    syncer.print_info(Console())
 
     # make sure that the job is suitable to be synced
     syncer.ensure_suitable(archive)

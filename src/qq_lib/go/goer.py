@@ -1,12 +1,12 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-from time import sleep
+lazy from time import sleep
 
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError, QQNotSuitableError
 from qq_lib.core.logger import get_logger
 from qq_lib.core.navigator import Navigator
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError, QQNotSuitableError
 
 logger = get_logger(__name__)
 

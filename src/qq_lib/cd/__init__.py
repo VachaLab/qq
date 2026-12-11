@@ -9,7 +9,7 @@ batch system for a job's input directory. The printed path is intended
 to be consumed by a shell wrapper function that performs the actual directory change.
 """
 
-from .cder import Cder
+lazy from .cder import Cder
 
 __all__ = [
     "Cder",

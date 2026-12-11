@@ -22,8 +22,8 @@ the only moment the shell-maintained logical path is reliably available.
 
 import functools
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 from qq_lib.core.logger import get_logger
 

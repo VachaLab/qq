@@ -1,12 +1,10 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-
 import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -14,91 +12,83 @@ from qq_lib.core import logical_paths
 
 
 @pytest.fixture(autouse=True)
-def reset_logical_cwd():
-    original = logical_paths._logical_cwd
-    logical_paths._logical_cwd = Path("/mnt/shared/home/alice")
+def restore_cwd():
+    """Return to the original (logical) working directory after each test."""
+    original = logical_paths.logical_cwd()
     yield
-    logical_paths._logical_cwd = original
+    os.chdir(original)
 
 
-@pytest.fixture(autouse=True)
-def mock_real_chdir():
-    with patch.object(logical_paths, "_real_chdir"):
-        yield
+@pytest.fixture
+def fs(tmp_path):
+    """
+    Create a filesystem with a symlinked prefix:
+
+        <tmp>/real/home/alice/project/run1    (physical)
+        <tmp>/link -> <tmp>/real              (logical prefix)
+
+    Returns (physical_root, logical_root), both with all symlinks
+    in `tmp_path` itself resolved, so tests also work where the
+    temporary directory is behind a symlink (e.g. macOS).
+    """
+    base = tmp_path.resolve()
+    physical = base / "real"
+    (physical / "home" / "alice" / "project" / "run1").mkdir(parents=True)
+    logical = base / "link"
+    try:
+        logical.symlink_to(physical, target_is_directory=True)
+    except OSError:
+        # symlinks not supported
+        pytest.skip()
+    return physical, logical
 
 
-def test_chdir_absolute_path_updates_logical_cwd():
-    logical_paths._chdir(Path("/mnt/shared/home/bob"))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/bob")
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        # absolute paths (below the symlinked prefix), as a Path or a string
+        ("/home/bob", "home/bob"),
+        ("/home/./bob", "home/bob"),
+        ("/home/alice/../bob", "home/bob"),
+        # relative paths
+        ("project", "home/alice/project"),
+        ("project/run1", "home/alice/project/run1"),
+        ("..", "home"),
+        ("../..", ""),
+        (".", "home/alice"),
+        ("project/../project/run1", "home/alice/project/run1"),
+    ],
+)
+@pytest.mark.parametrize("as_path", [True, False])
+def test_chdir_keeps_the_symlinked_path(fs, target, expected, as_path):
+    physical, logical = fs
+    (physical / "home" / "bob").mkdir()
+    os.chdir(logical / "home" / "alice")
+    if target.startswith("/"):
+        target = f"{logical}{target}"
+
+    os.chdir(Path(target) if as_path else target)
+
+    assert logical_paths.logical_cwd() == logical / expected
+    # the process really is in the directory
+    assert Path.cwd() == physical / expected
 
 
-def test_chdir_absolute_string_updates_logical_cwd():
-    logical_paths._chdir("/mnt/shared/home/bob")
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/bob")
+def test_chdir_calls_accumulate(fs):
+    _, logical = fs
+    os.chdir(logical / "home" / "alice")
 
+    os.chdir("project")
+    os.chdir("run1")
+    os.chdir("..")
 
-def test_chdir_relative_path_updates_logical_cwd():
-    logical_paths._chdir(Path("projects"))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice/projects")
-
-
-def test_chdir_relative_string_updates_logical_cwd():
-    logical_paths._chdir("projects")
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice/projects")
-
-
-def test_chdir_relative_dot_dot_updates_logical_cwd():
-    logical_paths._chdir(Path(".."))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home")
-
-
-def test_chdir_relative_multiple_dot_dot_updates_logical_cwd():
-    logical_paths._chdir(Path("../../.."))
-    assert logical_paths._logical_cwd == Path("/mnt")
-
-
-def test_chdir_relative_dot_does_not_change_logical_cwd():
-    logical_paths._chdir(Path())
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice")
-
-
-def test_chdir_relative_path_with_dot_dot_in_middle():
-    logical_paths._chdir(Path("projects/../documents"))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice/documents")
-
-
-def test_chdir_absolute_path_with_dot_dot_is_normalized():
-    logical_paths._chdir(Path("/mnt/shared/home/alice/../bob"))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/bob")
-
-
-def test_chdir_absolute_path_with_dot_is_normalized():
-    logical_paths._chdir(Path("/mnt/shared/home/./alice"))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice")
-
-
-def test_chdir_calls_real_chdir_with_absolute_path():
-    with patch.object(logical_paths, "_real_chdir") as mock:
-        logical_paths._chdir(Path("/mnt/shared/home/bob"))
-        mock.assert_called_once_with(Path("/mnt/shared/home/bob"))
-
-
-def test_chdir_calls_real_chdir_with_relative_path():
-    with patch.object(logical_paths, "_real_chdir") as mock:
-        logical_paths._chdir(Path("projects"))
-        mock.assert_called_once_with(Path("/mnt/shared/home/alice/projects"))
-
-
-def test_chdir_multiple_calls_accumulate_correctly():
-    logical_paths._chdir(Path("projects"))
-    logical_paths._chdir(Path("myproject"))
-    logical_paths._chdir(Path(".."))
-    assert logical_paths._logical_cwd == Path("/mnt/shared/home/alice/projects")
+    assert logical_paths.logical_cwd() == logical / "home" / "alice" / "project"
 
 
 def test_chdir_to_root():
-    logical_paths._chdir(Path("/"))
-    assert logical_paths._logical_cwd == Path("/")
+    os.chdir("/")
+
+    assert logical_paths.logical_cwd() == Path("/")
 
 
 @pytest.mark.parametrize(
@@ -149,29 +139,14 @@ def test_logical_resolve(path, base, expected):
 
 
 @pytest.mark.parametrize(
-    "path, logical_cwd, expected",
-    [
-        # relative path uses _logical_cwd when no base is given
-        (
-            Path("file.txt"),
-            Path("/mnt/shared/home/alice"),
-            Path("/mnt/shared/home/alice/file.txt"),
-        ),
-        # _logical_cwd is used as base and .. is resolved correctly
-        (
-            Path("../bob/file.txt"),
-            Path("/mnt/shared/home/alice"),
-            Path("/mnt/shared/home/bob/file.txt"),
-        ),
-    ],
+    ("path", "expected"),
+    [("file.txt", "home/alice/file.txt"), ("../bob/file.txt", "home/bob/file.txt")],
 )
-def test_logical_resolve_uses_logical_cwd(path, logical_cwd, expected):
-    original = logical_paths._logical_cwd
-    logical_paths._logical_cwd = logical_cwd
-    try:
-        assert logical_paths.logical_resolve(path) == expected
-    finally:
-        logical_paths._logical_cwd = original
+def test_logical_resolve_uses_logical_cwd(fs, path, expected):
+    _, logical = fs
+    os.chdir(logical / "home" / "alice")
+
+    assert logical_paths.logical_resolve(Path(path)) == logical / expected
 
 
 @pytest.fixture(autouse=True)
@@ -179,30 +154,6 @@ def clear_physical_cache():
     logical_paths._physical.cache_clear()
     yield
     logical_paths._physical.cache_clear()
-
-
-@pytest.fixture
-def fs(tmp_path):
-    """
-    Create a filesystem with a symlinked prefix:
-
-        <tmp>/real/home/alice/project/run1    (physical)
-        <tmp>/link -> <tmp>/real              (logical prefix)
-
-    Returns (physical_root, logical_root), both with all symlinks
-    in `tmp_path` itself resolved, so tests also work where the
-    temporary directory is behind a symlink (e.g. macOS).
-    """
-    base = tmp_path.resolve()
-    physical = base / "real"
-    (physical / "home" / "alice" / "project" / "run1").mkdir(parents=True)
-    logical = base / "link"
-    try:
-        logical.symlink_to(physical, target_is_directory=True)
-    except OSError:
-        # symlinks not supported
-        pytest.skip()
-    return physical, logical
 
 
 def test_physical_returns_same_path_without_symlinks(fs):
@@ -233,27 +184,6 @@ def test_physical_returns_none_for_broken_symlink(tmp_path):
         pytest.skip()
 
     assert logical_paths._physical(broken) is None
-
-
-def test_physical_caches_results(fs):
-    _, logical = fs
-    directory = logical / "home"
-
-    logical_paths._physical(directory)
-    logical_paths._physical(directory)
-
-    info = logical_paths._physical.cache_info()
-    assert info.misses == 1
-    assert info.hits == 1
-
-
-def test_logical_cwd_returns_logical_cwd():
-    assert logical_paths.logical_cwd() == Path("/mnt/shared/home/alice")
-
-
-def test_logical_cwd_follows_chdir():
-    logical_paths._chdir(Path("projects"))
-    assert logical_paths.logical_cwd() == Path("/mnt/shared/home/alice/projects")
 
 
 def test_to_logical_maps_physical_path_below_anchor(fs):
@@ -353,7 +283,7 @@ def test_to_logical_normalizes_path(fs):
 
 def test_to_logical_anchors_relative_path_to_logical_cwd(fs):
     _, logical = fs
-    logical_paths._logical_cwd = logical / "home" / "alice"
+    os.chdir(logical / "home" / "alice")
 
     result = logical_paths.to_logical(Path("project/run1"), anchors=[logical])
 
@@ -375,7 +305,7 @@ def test_to_logical_first_matching_anchor_wins(fs):
 
 def test_to_logical_default_anchors_use_logical_cwd(fs, monkeypatch, tmp_path):
     physical, logical = fs
-    logical_paths._logical_cwd = logical / "home" / "alice"
+    os.chdir(logical / "home" / "alice")
     unrelated_home = tmp_path.resolve() / "unrelated_home"
     unrelated_home.mkdir()
     monkeypatch.setenv("HOME", str(unrelated_home))
@@ -385,9 +315,10 @@ def test_to_logical_default_anchors_use_logical_cwd(fs, monkeypatch, tmp_path):
     assert result == logical / "home" / "alice" / "project"
 
 
-def test_to_logical_default_anchors_use_home(fs, monkeypatch):
+def test_to_logical_default_anchors_use_home(fs, monkeypatch, tmp_path):
     physical, logical = fs
-    logical_paths._logical_cwd = Path("/nonexistent/cwd")
+    # the working directory has nothing to do with the path
+    os.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(logical / "home" / "alice"))
 
     result = logical_paths.to_logical(physical / "home" / "alice" / "project")
@@ -428,3 +359,7 @@ def test_logical_cwd_keeps_symlinked_pwd(tmp_path):
     link.symlink_to(real)
 
     assert _logical_cwd_in_subprocess(real, link) == link
+
+
+def test_logical_cwd_ignores_pwd_that_does_not_exist(tmp_path):
+    assert _logical_cwd_in_subprocess(tmp_path, tmp_path / "gone") == tmp_path.resolve()

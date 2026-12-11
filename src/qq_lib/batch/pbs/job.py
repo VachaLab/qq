@@ -1,33 +1,31 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import re
-import subprocess
-from datetime import datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING, Self
+lazy import re
+lazy import subprocess
+lazy from datetime import datetime, timedelta
+lazy from pathlib import Path
 
-import yaml
+lazy import yaml
 
 from qq_lib.batch.interface import BatchJobInterface
-from qq_lib.batch.pbs.common import (
+from qq_lib.core.logger import get_logger
+lazy from qq_lib.batch.pbs.common import (
     _parse_unknown_pbs_object,
     parse_pbs_dump_to_dictionary,
 )
-from qq_lib.core.common import hhmmss_to_duration, load_yaml_dumper
-from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
-from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.properties.size import Size
-from qq_lib.properties.states import BatchState
+lazy from qq_lib.core.common import hhmmss_to_duration, load_yaml_dumper
+lazy from qq_lib.core.config import CFG
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.properties.size import Size
+lazy from qq_lib.properties.states import BatchState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 logger = get_logger(__name__)
-
-Dumper: type[yaml.Dumper] = load_yaml_dumper()
 
 
 class PBSJob(BatchJobInterface):
@@ -314,7 +312,10 @@ class PBSJob(BatchJobInterface):
         # we need to add job id to the start of the dictionary
         to_dump = {"Job Id": self._job_id} | self._info
         return yaml.dump(
-            to_dump, default_flow_style=False, sort_keys=False, Dumper=Dumper
+            to_dump,
+            default_flow_style=False,
+            sort_keys=False,
+            Dumper=load_yaml_dumper(),
         )
 
     def get_steps(self) -> Sequence[Self]:
@@ -376,8 +377,10 @@ class PBSJob(BatchJobInterface):
         if not (variable_list := self._info.get("Variable_List")):
             return None
 
+        # PBS escapes commas inside values with a backslash
+        items = re.split(r"(?<!\\),", variable_list)
         return dict(
-            item.split("=", 1) for item in variable_list.split(",") if "=" in item
+            item.replace("\\,", ",").split("=", 1) for item in items if "=" in item
         )
 
     def _get_int_property(self, property: str, property_name: str) -> int | None:

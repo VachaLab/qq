@@ -1,0 +1,32 @@
+# qq configuration used by the test suite. tests/conftest.py adds the scratch roots of
+# IT4I and LUMI and loads the result through QQ_CONFIG.
+#
+# The production defaults wait minutes between retries and allow long timeouts. In tests,
+# a failing operation (e.g., a missing rsync) must fail quickly instead of waiting.
+
+# the simulated batch system answers within milliseconds, so short timeouts are enough
+# and keep the tests of timeouts fast
+[timeouts]
+ssh = 5
+rsync = 2
+submit = 2
+
+[runner]
+retry_wait = 0
+subprocess_checks_wait_time = 0.05
+sigterm_to_sigkill = 1
+
+[resubmitter]
+retry_wait = 0.05
+
+[archiver]
+retry_wait = 0.05
+
+[goer]
+wait_time = 0.1
+
+# output of jobs on the second simulated server is delivered through a frontend,
+# and the server has a shortcut
+[batch_servers_options]
+known_output_hosts = { "pbs2.qqsim" = "frontend.qqsim" }
+known_servers = { "second" = "pbs2.qqsim" }

@@ -1,14 +1,14 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
-import sys
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, NoReturn
+lazy import sys
+lazy from concurrent.futures import ThreadPoolExecutor
+lazy from pathlib import Path
 
 import click
-from click.shell_completion import CompletionItem
 from click_option_group import optgroup
+lazy from click.shell_completion import CompletionItem
 
 from qq_lib.core.click_format import GNUHelpColorsCommand
 from qq_lib.core.common import (
@@ -18,10 +18,10 @@ from qq_lib.core.common import (
     get_runtime_files,
 )
 from qq_lib.core.config import CFG
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
-from qq_lib.core.logical_paths import logical_resolve
-from qq_lib.submit.factory import SubmitterFactory
+lazy from qq_lib.core.error import QQError
+lazy from qq_lib.core.logical_paths import logical_resolve
+lazy from qq_lib.submit.factory import SubmitterFactory
 
 logger = get_logger(__name__)
 
@@ -75,6 +75,7 @@ All the options can also be specified inside the submitted script itself
 using qq directives of this format: `# qq <option> <value>`.
 
 Command-line options apply to all submitted scripts, but each script's own qq directives are respected individually.
+When submitting multiple scripts, each script must be in its own directory and the directories must not be nested.
 """,
     cls=GNUHelpColorsCommand,
     help_options_color="bright_blue",
@@ -110,6 +111,14 @@ Command-line options apply to all submitted scripts, but each script's own qq di
     type=str,
     default=None,
     help="Account to use for the job. Only needed in environments with accounting (e.g., IT4Innovations).",
+)
+@optgroup.option(
+    "-n",
+    "--name",
+    type=str,
+    default=None,
+    help="Name of the job. Defaults to the script name. Letters, digits, underscores, and dashes only. "
+    "For loop jobs, the cycle number is appended.",
 )
 @optgroup.option(
     "--job-type",
@@ -339,6 +348,12 @@ def submit(scripts: list[str], **kwargs) -> NoReturn:
     """
     Submit a qq job to a batch system from the command line.
     """
+    if len(scripts) > 1 and (problems := _check_script_directories(scripts)):
+        for problem in problems:
+            logger.error(problem)
+        logger.error("Submission aborted. No jobs were submitted.")
+        sys.exit(CFG.exit_codes.default)
+
     with ThreadPoolExecutor(
         max_workers=CFG.parallelization_options.submission_max_threads
     ) as executor:
@@ -358,6 +373,63 @@ def submit(scripts: list[str], **kwargs) -> NoReturn:
             sys.exit(CFG.exit_codes.default)
 
         sys.exit(0)
+
+
+def _check_script_directories(scripts: list[str]) -> list[str]:
+    """
+    Check that the scripts submitted together are each in their own directory
+    and that none of the directories is inside another one.
+
+    Symlinks are resolved, so that the same directory is recognized
+    even when it is reached through different paths.
+
+    Args:
+        scripts: Paths to the scripts as provided by the user.
+
+    Returns:
+        Descriptions of all problems found. Empty if there are none.
+    """
+    # the script itself may be a symlink, but its input directory is the directory
+    # containing the symlink, so only the directory is resolved
+    resolved = [Path(script).parent.resolve() / Path(script).name for script in scripts]
+
+    def describe(i: int) -> str:
+        return f"'{scripts[i]}' ({resolved[i]})"
+
+    problems = []
+    # resolved script path -> index of the script
+    seen_scripts: dict[Path, int] = {}
+    # resolved input directory -> index of the first script in it
+    directories: dict[Path, int] = {}
+
+    for i, script in enumerate(resolved):
+        if (other := seen_scripts.get(script)) is not None:
+            problems.append(
+                f"Script {describe(i)} is the same as script {describe(other)}. "
+                "Each script can only be submitted once."
+            )
+            continue
+
+        seen_scripts[script] = i
+        if (other := directories.get(script.parent)) is not None:
+            problems.append(
+                f"Script {describe(i)} is in the same directory as script {describe(other)}. "
+                "Each job must have its own directory."
+            )
+        else:
+            directories[script.parent] = i
+
+    for directory, i in directories.items():
+        # report the closest enclosing job directory
+        for parent in directory.parents:
+            if (other := directories.get(parent)) is not None:
+                problems.append(
+                    f"Script {describe(i)} is in a subdirectory of the directory of script {describe(other)}. "
+                    "Jobs cannot be nested."
+                )
+                break
+
+    return problems
 
 
 def _submit_job(script: str, kwargs: dict[str, Any]) -> str | None:

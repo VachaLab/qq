@@ -3,8 +3,8 @@
 
 import re
 
-from qq_lib.core.error import QQError
 from qq_lib.core.logger import get_logger
+lazy from qq_lib.core.error import QQError
 
 logger = get_logger(__name__)
 
