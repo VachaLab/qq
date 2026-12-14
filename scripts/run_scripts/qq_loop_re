@@ -2,7 +2,7 @@
 ########################################
 #     Script for running Gromacs       #
 #    multidir fixed length loop jobs   #
-#         script version: 0.10          #
+#         script version: 1.0.1        #
 #     requires qq version: >=0.13      #
 #      support: ladmeb@gmail.com       #
 ########################################
@@ -15,6 +15,9 @@
 # strict error handling
 set -euo pipefail
 set -o errtrace
+
+# report the command that failed; output already written by the command is kept
+trap 'echo "[QQ_LOOP_RE]    ERROR    Command \"${BASH_COMMAND}\" failed with exit code $? (line ${LINENO})." >&2' ERR
 
 # if glob does not match anything, produce zero iterations
 shopt -s nullglob
@@ -69,8 +72,60 @@ module add gromacs:2021.4-plumed
 #          Execution section           #
 ########################################
 
-# all client directories
-CLIENTS=($(ls -d ${CLIENTS_PATTERN}* | sort -V))
+# print the value of a parameter from an mdp file (empty if the parameter is not set)
+# comments are ignored and '-' and '_' in parameter names are treated as equivalent
+# usage: mdp_param FILE NAME
+mdp_param() {
+    awk -v key="$2" '
+    { sub(/;.*/, "") }
+    index($0, "=") > 0 {
+        k = tolower(substr($0, 1, index($0, "=") - 1)); gsub(/[ \t]/, "", k); gsub(/_/, "-", k)
+        if (k == key) { v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v) }
+    }
+    END { print v }
+    ' "$1"
+}
+
+# print the value of a parameter stored in a tpr file (empty if it cannot be read)
+# usage: gmx_tpr_param FILE NAME [ALTERNATIVE_NAME]
+gmx_tpr_param() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -s "$1" 2> /dev/null || true; } \
+    | awk -v a="$2" -v b="${3:-$2}" '!f && ($1 == a || $1 == b) && $2 == "=" {v = $3; f = 1} END {print v}'
+}
+
+# print FILE with a replica index added the way plumed does it when running multiple simulations:
+# before a file extension of up to five characters, otherwise at the end (cols.dat -> cols.0.dat, COLS -> COLS.0)
+# usage: plumed_suffixed_name FILE REPLICA_INDEX
+plumed_suffixed_name() {
+    local EXT_REGEX='^(.*[^/])\.([^./]{1,5})$'
+    if [[ "$1" =~ ${EXT_REGEX} ]]; then
+        echo "${BASH_REMATCH[1]}.$2.${BASH_REMATCH[2]}"
+    else
+        echo "$1.$2"
+    fi
+}
+
+# print the name under which plumed wrote FILE in the current directory:
+# with the replica index added (see above) or without it; empty if neither file exists
+# usage: plumed_written_name FILE REPLICA_INDEX
+plumed_written_name() {
+    local SUFFIXED
+    SUFFIXED="$(plumed_suffixed_name "$1" "$2")"
+    if [[ -e "${SUFFIXED}" ]]; then
+        echo "${SUFFIXED}"
+    elif [[ -e "$1" ]]; then
+        echo "$1"
+    fi
+}
+
+# all client directories (natural sort: win2 comes before win10)
+CLIENTS=($(printf '%s\n' ${CLIENTS_PATTERN}*/ | sed 's:/$::' | sort -V))
+if [[ "${#CLIENTS[@]}" -eq 0 ]]; then
+    echo "[QQ_LOOP_RE]    ERROR    No client directories matching '${CLIENTS_PATTERN}*' found." >&2
+    exit 1
+fi
+
 # number of clients
 N_CLIENTS="${#CLIENTS[@]}"
 # suffixes used for the clients
@@ -132,6 +187,12 @@ else
     NB="gpu"
 fi
 
+# Hamiltonian replica exchange requires exchanges to be attempted
+if [[ -n "${HREX}" && -z "${RE_FREQ}" ]]; then
+    echo "[QQ_LOOP_RE]    ERROR    HREX is set but RE_FREQ is empty. Set RE_FREQ to run Hamiltonian replica exchange." >&2
+    exit 1
+fi
+
 # replica exchange options
 REPLEX=""
 if [[ -n "${RE_FREQ}" ]]; then
@@ -167,7 +228,7 @@ fi
 PLUMED_FILES=""
 PLUMED_METAD=""
 PLUMED_METAD_LC=""
-PLUMED_OUT=()
+PLUMED_WALKERS_MPI=""
 if [[ -n "${PLUMED}" ]]; then
     # obtain the names of all plumed output files
     PLUMED_TMP="$(awk '
@@ -199,6 +260,9 @@ if [[ -n "${PLUMED}" ]]; then
     PLUMED_METAD="$(cut -d: -f2 <<< "${PLUMED_TMP}")"
     PLUMED_METAD_LC="$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_METAD}")"
 
+    # are we running multiple-walkers metadynamics using MPI?
+    PLUMED_WALKERS_MPI="$(awk '{sub(/#.*/, "")} /(^|[ \t])WALKERS_MPI([ \t]|$)/ {f = 1} END {if (f) print "true"}' "${CLIENTS[0]}/${PLUMED}")"
+
     # plumed variable for mdrun
     PLUMED="-plumed ${PLUMED}"
 elif [[ -n "${HREX}" ]]; then
@@ -220,8 +284,8 @@ if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
     # automatically determine maxwarn based on generating velocities
     # assumed this is the same for all clients
     if [[ -z "${MAXWARN}" ]]; then
-        GEN_VEL="$(awk 'BEGIN {i = 0} /gen[-_]vel/ {if (toupper($3) == "YES") i = 1} END {print i}' "${CLIENTS[0]}/${MDP}")"
-        if [[ "${GEN_VEL}" -eq 0 ]]; then MAXWARN=0; else MAXWARN=1; fi
+        GEN_VEL="$(mdp_param "${CLIENTS[0]}/${MDP}" gen-vel)"
+        if [[ "${GEN_VEL^^}" == "YES" ]]; then MAXWARN=1; else MAXWARN=0; fi
     fi
 
     # compile tpr files for the individual clients
@@ -260,15 +324,33 @@ else
         mv -- ${CURR}-${SUFFIX}.cpt ${CLI}/${CURR}.cpt
         mv -- ${CURR}-${SUFFIX}.tpr ${CLI}/${CURR}.tpr
 
-        # put HILL file to the given client
-        if [[ -n "${PLUMED_METAD}" ]]; then mv -- "${CURR}-${SUFFIX}.${PLUMED_METAD_LC}" "${CLI}/${CURR}.${PLUMED_METAD_LC}"; fi
+        # put HILLS file to the given client under the name plumed expects
+        if [[ -n "${PLUMED_METAD}" ]]; then
+            if [[ -n "${PLUMED_WALKERS_MPI}" ]]; then
+                # with WALKERS_MPI, only the first walker writes the hills file
+                # and every walker needs a copy of it to restart with the full bias
+                cp -- "${CURR}-${CLI_SUFFIXES[0]}.${PLUMED_METAD_LC}" "${CLI}/${PLUMED_METAD}"
+            else
+                # restore the hills file under the name plumed wrote it (with or without the replica index)
+                HILLS_SUFFIXED="$(plumed_suffixed_name "${PLUMED_METAD}" "${I}")"
+                if [[ -e "${CURR}-${SUFFIX}.${HILLS_SUFFIXED,,}" ]]; then
+                    mv -- "${CURR}-${SUFFIX}.${HILLS_SUFFIXED,,}" "${CLI}/${HILLS_SUFFIXED}"
+                else
+                    mv -- "${CURR}-${SUFFIX}.${PLUMED_METAD_LC}" "${CLI}/${PLUMED_METAD}"
+                fi
+            fi
+        fi
     done
+
+    # every walker now has its own copy of the shared hills file, so the original is not needed
+    if [[ -n "${PLUMED_METAD}" && -n "${PLUMED_WALKERS_MPI}" ]]; then
+        rm -f -- "${CURR}-${CLI_SUFFIXES[0]}.${PLUMED_METAD_LC}"
+    fi
 
     # set version specific appending
     if [[ "${GMX_VER}" -eq 1 ]]; then APPEND="-noappend"; fi
 fi
 
-IFS=" "
 # run the simulation
 if [[ "${QQ_BATCH_SYSTEM}" == *"Slurm"* ]]; then
     srun \
@@ -311,21 +393,47 @@ for ((I=0; I<${#CLIENTS[@]}; I++)); do
     done
 
     # rename output files from plumed
-    for I in ${PLUMED_FILES}; do
-        OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${I}")"
-        mv -- "${I}" "${OUT}"
-        PLUMED_OUT+=("${OUT}")
+    # (plumed adds the replica index to the file names when running multiple simulations)
+    for PLUMED_FILE in ${PLUMED_FILES}; do
+        WRITTEN="$(plumed_written_name "${PLUMED_FILE}" "${I}")"
+        if [[ -z "${WRITTEN}" ]]; then
+            echo "[QQ_LOOP_RE]    ERROR    Plumed output file '${PLUMED_FILE}' not found in '${CLI}'." >&2
+            exit 1
+        fi
+        OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_FILE}")"
+        mv -- "${WRITTEN}" "${OUT}"
     done
 
     # rename hills files from plumed metadynamics
     if [[ -n "${PLUMED_METAD}" ]]; then
-        PLUMED_HILL="${NEXT}.${PLUMED_METAD_LC}"
-        mv -- "${PLUMED_METAD}" "${PLUMED_HILL}"
+        if [[ -n "${PLUMED_WALKERS_MPI}" && "${I}" -gt 0 ]]; then
+            # with WALKERS_MPI, only the first walker writes the hills file;
+            # the other walkers only hold the copy used for restarting
+            rm -f -- "${PLUMED_METAD}"
+        else
+            # keep the replica index in the name (if plumed added one),
+            # so that the file is restored under the same name in the next cycle
+            WRITTEN="$(plumed_written_name "${PLUMED_METAD}" "${I}")"
+            if [[ -z "${WRITTEN}" ]]; then
+                echo "[QQ_LOOP_RE]    ERROR    Plumed hills file '${PLUMED_METAD}' not found in '${CLI}'." >&2
+                exit 1
+            fi
+            mv -- "${WRITTEN}" "${NEXT}.${WRITTEN,,}"
+        fi
     fi
 
-    # extend the simulation
-    EXTEND="$(awk 'BEGIN {dt = 0.001; nsteps = 0} /nsteps/ {nsteps = $3} /dt/ {dt = $3} END {ext = nsteps * dt; if (!ext) {exit 2} else {print ext}}' "${MDP}")"
-    gmx_mpi convert-tpr -s "${CURR}.tpr" -extend "${EXTEND}" -o "${NEXT}.tpr" -quiet
+    # extend the simulation by the number of steps set in the mdp file
+    CYCLE_STEPS="$(mdp_param "${MDP}" nsteps)"
+    TPR_STEPS="$(gmx_tpr_param "${CURR}.tpr" nsteps)"
+    if ! [[ "${CYCLE_STEPS}" =~ ^[0-9]+$ && "${CYCLE_STEPS}" -gt 0 ]]; then
+        echo "[QQ_LOOP_RE]    ERROR    Could not read a positive 'nsteps' from ${CLI}/${MDP} (got '${CYCLE_STEPS}')." >&2
+        exit 1
+    fi
+    if ! [[ "${TPR_STEPS}" =~ ^[0-9]+$ ]]; then
+        echo "[QQ_LOOP_RE]    ERROR    Could not read 'nsteps' from ${CLI}/${CURR}.tpr." >&2
+        exit 1
+    fi
+    gmx_mpi convert-tpr -s "${CURR}.tpr" -nsteps "$(( TPR_STEPS + CYCLE_STEPS ))" -o "${NEXT}.tpr" -quiet
 
     # remove the unneeded _prev files
     rm -f -- *_prev*

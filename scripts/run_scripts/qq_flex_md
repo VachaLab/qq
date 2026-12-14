@@ -2,7 +2,7 @@
 ########################################
 #      Script for running Gromacs      #
 #       flexible-length loop jobs      #
-#         script version: 0.16         #
+#         script version: 1.0.0        #
 #     requires qq version: >=0.13      #
 #      support: ladmeb@gmail.com       #
 ########################################
@@ -15,6 +15,9 @@
 # strict error handling
 set -euo pipefail
 set -o errtrace
+
+# report the command that failed; output already written by the command is kept
+trap 'echo "[QQ_FLEX_MD]    ERROR    Command \"${BASH_COMMAND}\" failed with exit code $? (line ${LINENO})." >&2' ERR
 
 # if glob does not match anything, produce zero iterations
 shopt -s nullglob
@@ -51,11 +54,11 @@ NTOMP=""
 MAX_TIME=""
 
 # load gromacs module
-# Infinity example
-module add gromacs:2021.4-plumed
-
 # Metamodules example
-# metamodule add gromacs/2024.3-cuda
+metamodule add gromacs/2025.4-cuda
+
+# Infinity example
+# module add gromacs:2021.4-plumed
 
 # Karolina module example
 # ml GROMACS/2021.4-fosscuda-2020b-PLUMED-2.7.3
@@ -63,6 +66,36 @@ module add gromacs:2021.4-plumed
 ########################################
 #          Execution section           #
 ########################################
+
+# print the value of a parameter from an mdp file (empty if the parameter is not set)
+# comments are ignored and '-' and '_' in parameter names are treated as equivalent
+# usage: mdp_param FILE NAME
+mdp_param() {
+    awk -v key="$2" '
+    { sub(/;.*/, "") }
+    index($0, "=") > 0 {
+        k = tolower(substr($0, 1, index($0, "=") - 1)); gsub(/[ \t]/, "", k); gsub(/_/, "-", k)
+        if (k == key) { v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v) }
+    }
+    END { print v }
+    ' "$1"
+}
+
+# print the value of a parameter stored in a tpr file (empty if it cannot be read)
+# usage: gmx_tpr_param FILE NAME [ALTERNATIVE_NAME]
+gmx_tpr_param() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -s "$1" 2> /dev/null || true; } \
+    | awk -v a="$2" -v b="${3:-$2}" '!f && ($1 == a || $1 == b) && $2 == "=" {v = $3; f = 1} END {print v}'
+}
+
+# print the simulation step stored in a checkpoint file (empty if it cannot be read)
+# usage: gmx_cpt_step FILE
+gmx_cpt_step() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -cp "$1" 2> /dev/null || true; } \
+    | awk '!f && $1 == "step" && $2 == "=" {s = $3; f = 1} END {print s}'
+}
 
 # set MPI ranks
 if [[ -z "${MPI}" ]]; then
@@ -119,7 +152,7 @@ fi
 
 if [[ -z "${MAX_TIME}" ]]; then
     # maximum run time is automatically set to 97% of the job's walltime
-    MAX_TIME=$(echo "scale=3; (${QQ_WALLTIME} * 0.97) / 1" | bc)
+    MAX_TIME=$(awk -v w="${QQ_WALLTIME}" 'BEGIN {printf "%.3f", int(w * 970) / 1000}')
 fi
 echo "[QQ_FLEX_MD]    INFO    Setting the maximum Gromacs runtime to ${MAX_TIME} hours."
 
@@ -147,7 +180,6 @@ fi
 PLUMED_FILES=""
 PLUMED_METAD=""
 PLUMED_METAD_LC=""
-PLUMED_OUT=()
 if [[ -n "${PLUMED}" ]]; then
     # obtain the names of all plumed output files
     PLUMED_TMP="$(awk '
@@ -196,8 +228,8 @@ if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
 
     # automatically determine maxwarn based on generating velocities
     if [[ -z "${MAXWARN}" ]]; then
-        GEN_VEL="$(awk 'BEGIN {i = 0} /gen[-_]vel/ {if (toupper($3) == "YES") i = 1} END {print i}' "${MDP}")"
-        if [[ "${GEN_VEL}" -eq 0 ]]; then MAXWARN=0; else MAXWARN=1; fi
+        GEN_VEL="$(mdp_param "${MDP}" gen-vel)"
+        if [[ "${GEN_VEL^^}" == "YES" ]]; then MAXWARN=1; else MAXWARN=0; fi
     fi
 
     # compile the tpr file
@@ -257,10 +289,9 @@ for PART in *part*; do
 done
 
 # rename output files from plumed
-for I in ${PLUMED_FILES}; do
-  OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${I}")"
-  mv -- "${I}" "${OUT}"
-  PLUMED_OUT+=("${OUT}")
+for PLUMED_FILE in ${PLUMED_FILES}; do
+  OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_FILE}")"
+  mv -- "${PLUMED_FILE}" "${OUT}"
 done
 
 # rename hills files from plumed metadynamics
@@ -275,20 +306,33 @@ cp ${CURR}.tpr ${NEXT}.tpr
 # remove the unneeded and unarchived _prev files
 rm -f -- *_prev*
 
-# extend the simulation
-# the last step is read from the checkpoint written at the end of this run;
-# the target step is init-step + nsteps from the tpr file
-# (awk must read the whole output: exiting early would make gmx fail with SIGPIPE)
-LAST_STEP=$(gmx_mpi dump -cp ${NEXT}.cpt 2> /dev/null | awk '!f && $1 == "step" && $2 == "=" {s = $3; f = 1} END {print s}')
-TARGET_STEP=$(gmx_mpi dump -s ${CURR}.tpr 2> /dev/null | awk '!has_n && $1 == "nsteps" {n = $3; has_n = 1} !has_i && ($1 == "init-step" || $1 == "init_step") {i = $3; has_i = 1} END {if (has_n) print i + n}')
+# check whether the simulation is finished
+# the run started at init-step (first cycle) or at the step stored in the input checkpoint,
+# it stopped at the step stored in the checkpoint written at the end of this run,
+# and the target step is init-step + nsteps
+INIT_STEP=$(gmx_tpr_param ${CURR}.tpr init-step init_step)
+NSTEPS=$(gmx_tpr_param ${CURR}.tpr nsteps)
+if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
+    START_STEP="${INIT_STEP}"
+else
+    START_STEP=$(gmx_cpt_step ${CURR}.cpt)
+fi
+LAST_STEP=$(gmx_cpt_step ${NEXT}.cpt)
 
-if [[ -z "${LAST_STEP}" || -z "${TARGET_STEP}" ]]; then
-    echo "[QQ_FLEX_MD]    ERROR    Could not determine the last step (${NEXT}.cpt) or the target step (${CURR}.tpr)." >&2
+if [[ -z "${INIT_STEP}" || -z "${NSTEPS}" || -z "${START_STEP}" || -z "${LAST_STEP}" ]]; then
+    echo "[QQ_FLEX_MD]    ERROR    Could not read the simulation steps from ${CURR}.tpr and the checkpoint files." >&2
     exit 1
 fi
+TARGET_STEP=$(( INIT_STEP + NSTEPS ))
 
-echo "[QQ_FLEX_MD]    INFO    Last step: ${LAST_STEP} and target step: ${TARGET_STEP}"
+echo "[QQ_FLEX_MD]    INFO    Start step: ${START_STEP}, last step: ${LAST_STEP}, target step: ${TARGET_STEP}."
 if [[ "${LAST_STEP}" -ge "${TARGET_STEP}" ]]; then
     # signal to qq that the job should not be resubmitted
     exit "${QQ_NO_RESUBMIT}"
+fi
+
+# stop if this cycle made no progress, otherwise the job would keep resubmitting itself
+if [[ "${LAST_STEP}" -le "${START_STEP}" ]]; then
+    echo "[QQ_FLEX_MD]    ERROR    The simulation made no progress in this cycle (stuck at step ${LAST_STEP}). Not resubmitting." >&2
+    exit 1
 fi

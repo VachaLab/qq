@@ -2,7 +2,7 @@
 ########################################
 #     Script for running Gromacs       #
 #   flexible-length replica exchange   #
-#         script version: 0.11          #
+#         script version: 1.0.1        #
 #     requires qq version: >=0.13      #
 #      support: ladmeb@gmail.com       #
 ########################################
@@ -15,6 +15,9 @@
 # strict error handling
 set -euo pipefail
 set -o errtrace
+
+# report the command that failed; output already written by the command is kept
+trap 'echo "[QQ_FLEX_RE]    ERROR    Command \"${BASH_COMMAND}\" failed with exit code $? (line ${LINENO})." >&2' ERR
 
 # if glob does not match anything, produce zero iterations
 shopt -s nullglob
@@ -72,8 +75,68 @@ module add gromacs:2021.4-plumed
 #          Execution section           #
 ########################################
 
-# all client directories
-CLIENTS=($(ls -d ${CLIENTS_PATTERN}* | sort -V))
+# print the value of a parameter from an mdp file (empty if the parameter is not set)
+# comments are ignored and '-' and '_' in parameter names are treated as equivalent
+# usage: mdp_param FILE NAME
+mdp_param() {
+    awk -v key="$2" '
+    { sub(/;.*/, "") }
+    index($0, "=") > 0 {
+        k = tolower(substr($0, 1, index($0, "=") - 1)); gsub(/[ \t]/, "", k); gsub(/_/, "-", k)
+        if (k == key) { v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v) }
+    }
+    END { print v }
+    ' "$1"
+}
+
+# print the value of a parameter stored in a tpr file (empty if it cannot be read)
+# usage: gmx_tpr_param FILE NAME [ALTERNATIVE_NAME]
+gmx_tpr_param() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -s "$1" 2> /dev/null || true; } \
+    | awk -v a="$2" -v b="${3:-$2}" '!f && ($1 == a || $1 == b) && $2 == "=" {v = $3; f = 1} END {print v}'
+}
+
+# print FILE with a replica index added the way plumed does it when running multiple simulations:
+# before a file extension of up to five characters, otherwise at the end (cols.dat -> cols.0.dat, COLS -> COLS.0)
+# usage: plumed_suffixed_name FILE REPLICA_INDEX
+plumed_suffixed_name() {
+    local EXT_REGEX='^(.*[^/])\.([^./]{1,5})$'
+    if [[ "$1" =~ ${EXT_REGEX} ]]; then
+        echo "${BASH_REMATCH[1]}.$2.${BASH_REMATCH[2]}"
+    else
+        echo "$1.$2"
+    fi
+}
+
+# print the name under which plumed wrote FILE in the current directory:
+# with the replica index added (see above) or without it; empty if neither file exists
+# usage: plumed_written_name FILE REPLICA_INDEX
+plumed_written_name() {
+    local SUFFIXED
+    SUFFIXED="$(plumed_suffixed_name "$1" "$2")"
+    if [[ -e "${SUFFIXED}" ]]; then
+        echo "${SUFFIXED}"
+    elif [[ -e "$1" ]]; then
+        echo "$1"
+    fi
+}
+
+# print the simulation step stored in a checkpoint file (empty if it cannot be read)
+# usage: gmx_cpt_step FILE
+gmx_cpt_step() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -cp "$1" 2> /dev/null || true; } \
+    | awk '!f && $1 == "step" && $2 == "=" {s = $3; f = 1} END {print s}'
+}
+
+# all client directories (natural sort: win2 comes before win10)
+CLIENTS=($(printf '%s\n' ${CLIENTS_PATTERN}*/ | sed 's:/$::' | sort -V))
+if [[ "${#CLIENTS[@]}" -eq 0 ]]; then
+    echo "[QQ_FLEX_RE]    ERROR    No client directories matching '${CLIENTS_PATTERN}*' found." >&2
+    exit 1
+fi
+
 # number of clients
 N_CLIENTS="${#CLIENTS[@]}"
 # suffixes used for the clients
@@ -135,6 +198,12 @@ else
     NB="gpu"
 fi
 
+# Hamiltonian replica exchange requires exchanges to be attempted
+if [[ -n "${HREX}" && -z "${RE_FREQ}" ]]; then
+    echo "[QQ_FLEX_RE]    ERROR    HREX is set but RE_FREQ is empty. Set RE_FREQ to run Hamiltonian replica exchange." >&2
+    exit 1
+fi
+
 # replica exchange options
 REPLEX=""
 if [[ -n "${RE_FREQ}" ]]; then
@@ -148,7 +217,7 @@ fi
 
 if [[ -z "${MAX_TIME}" ]]; then
     # maximum run time is automatically set to 95% of the job's walltime
-    MAX_TIME=$(echo "scale=3; (${QQ_WALLTIME} * 0.95) / 1" | bc)
+    MAX_TIME=$(awk -v w="${QQ_WALLTIME}" 'BEGIN {printf "%.3f", int(w * 950) / 1000}')
 fi
 echo "[QQ_FLEX_RE]    INFO    Setting the maximum Gromacs runtime to ${MAX_TIME} hours."
 
@@ -177,7 +246,7 @@ fi
 PLUMED_FILES=""
 PLUMED_METAD=""
 PLUMED_METAD_LC=""
-PLUMED_OUT=()
+PLUMED_WALKERS_MPI=""
 if [[ -n "${PLUMED}" ]]; then
     # obtain the names of all plumed output files
     PLUMED_TMP="$(awk '
@@ -209,6 +278,9 @@ if [[ -n "${PLUMED}" ]]; then
     PLUMED_METAD="$(cut -d: -f2 <<< "${PLUMED_TMP}")"
     PLUMED_METAD_LC="$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_METAD}")"
 
+    # are we running multiple-walkers metadynamics using MPI?
+    PLUMED_WALKERS_MPI="$(awk '{sub(/#.*/, "")} /(^|[ \t])WALKERS_MPI([ \t]|$)/ {f = 1} END {if (f) print "true"}' "${CLIENTS[0]}/${PLUMED}")"
+
     # plumed variable for mdrun
     PLUMED="-plumed ${PLUMED}"
 elif [[ -n "${HREX}" ]]; then
@@ -230,8 +302,8 @@ if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
     # automatically determine maxwarn based on generating velocities
     # assumed this is the same for all clients
     if [[ -z "${MAXWARN}" ]]; then
-        GEN_VEL="$(awk 'BEGIN {i = 0} /gen[-_]vel/ {if (toupper($3) == "YES") i = 1} END {print i}' "${CLIENTS[0]}/${MDP}")"
-        if [[ "${GEN_VEL}" -eq 0 ]]; then MAXWARN=0; else MAXWARN=1; fi
+        GEN_VEL="$(mdp_param "${CLIENTS[0]}/${MDP}" gen-vel)"
+        if [[ "${GEN_VEL^^}" == "YES" ]]; then MAXWARN=1; else MAXWARN=0; fi
     fi
 
     # compile tpr files for the individual clients
@@ -270,15 +342,33 @@ else
         mv -- ${CURR}-${SUFFIX}.cpt ${CLI}/${CURR}.cpt
         mv -- ${CURR}-${SUFFIX}.tpr ${CLI}/${CURR}.tpr
 
-        # put HILL file to the given client
-        if [[ -n "${PLUMED_METAD}" ]]; then mv -- "${CURR}-${SUFFIX}.${PLUMED_METAD_LC}" "${CLI}/${CURR}.${PLUMED_METAD_LC}"; fi
+        # put HILLS file to the given client under the name plumed expects
+        if [[ -n "${PLUMED_METAD}" ]]; then
+            if [[ -n "${PLUMED_WALKERS_MPI}" ]]; then
+                # with WALKERS_MPI, only the first walker writes the hills file
+                # and every walker needs a copy of it to restart with the full bias
+                cp -- "${CURR}-${CLI_SUFFIXES[0]}.${PLUMED_METAD_LC}" "${CLI}/${PLUMED_METAD}"
+            else
+                # restore the hills file under the name plumed wrote it (with or without the replica index)
+                HILLS_SUFFIXED="$(plumed_suffixed_name "${PLUMED_METAD}" "${I}")"
+                if [[ -e "${CURR}-${SUFFIX}.${HILLS_SUFFIXED,,}" ]]; then
+                    mv -- "${CURR}-${SUFFIX}.${HILLS_SUFFIXED,,}" "${CLI}/${HILLS_SUFFIXED}"
+                else
+                    mv -- "${CURR}-${SUFFIX}.${PLUMED_METAD_LC}" "${CLI}/${PLUMED_METAD}"
+                fi
+            fi
+        fi
     done
+
+    # every walker now has its own copy of the shared hills file, so the original is not needed
+    if [[ -n "${PLUMED_METAD}" && -n "${PLUMED_WALKERS_MPI}" ]]; then
+        rm -f -- "${CURR}-${CLI_SUFFIXES[0]}.${PLUMED_METAD_LC}"
+    fi
 
     # set version specific appending
     if [[ "${GMX_VER}" -eq 1 ]]; then APPEND="-noappend"; fi
 fi
 
-IFS=" "
 # run the simulation
 if [[ "${QQ_BATCH_SYSTEM}" == *"Slurm"* ]]; then
     srun \
@@ -321,16 +411,33 @@ for ((I=0; I<${#CLIENTS[@]}; I++)); do
     done
 
     # rename output files from plumed
-    for I in ${PLUMED_FILES}; do
-        OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${I}")"
-        mv -- "${I}" "${OUT}"
-        PLUMED_OUT+=("${OUT}")
+    # (plumed adds the replica index to the file names when running multiple simulations)
+    for PLUMED_FILE in ${PLUMED_FILES}; do
+        WRITTEN="$(plumed_written_name "${PLUMED_FILE}" "${I}")"
+        if [[ -z "${WRITTEN}" ]]; then
+            echo "[QQ_FLEX_RE]    ERROR    Plumed output file '${PLUMED_FILE}' not found in '${CLI}'." >&2
+            exit 1
+        fi
+        OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_FILE}")"
+        mv -- "${WRITTEN}" "${OUT}"
     done
 
     # rename hills files from plumed metadynamics
     if [[ -n "${PLUMED_METAD}" ]]; then
-        PLUMED_HILL="${NEXT}.${PLUMED_METAD_LC}"
-        mv -- "${PLUMED_METAD}" "${PLUMED_HILL}"
+        if [[ -n "${PLUMED_WALKERS_MPI}" && "${I}" -gt 0 ]]; then
+            # with WALKERS_MPI, only the first walker writes the hills file;
+            # the other walkers only hold the copy used for restarting
+            rm -f -- "${PLUMED_METAD}"
+        else
+            # keep the replica index in the name (if plumed added one),
+            # so that the file is restored under the same name in the next cycle
+            WRITTEN="$(plumed_written_name "${PLUMED_METAD}" "${I}")"
+            if [[ -z "${WRITTEN}" ]]; then
+                echo "[QQ_FLEX_RE]    ERROR    Plumed hills file '${PLUMED_METAD}' not found in '${CLI}'." >&2
+                exit 1
+            fi
+            mv -- "${WRITTEN}" "${NEXT}.${WRITTEN,,}"
+        fi
     fi
 
     # prepare the tpr file for the next run
@@ -350,21 +457,34 @@ for ((I=0; I<${#CLIENTS[@]}; I++)); do
     cd ..
 done
 
-# extend the simulation
-# the last step is read from the checkpoint written at the end of this run;
-# the target step is init-step + nsteps from the tpr file
+# check whether the simulation is finished
+# the run started at init-step (first cycle) or at the step stored in the input checkpoint,
+# it stopped at the step stored in the checkpoint written at the end of this run,
+# and the target step is init-step + nsteps
 # all clients run in lockstep, so checking the first one is sufficient
-# (awk must read the whole output: exiting early would make gmx fail with SIGPIPE)
-LAST_STEP=$(gmx_mpi dump -cp ${NEXT}-${CLI_SUFFIXES[0]}.cpt 2> /dev/null | awk '!f && $1 == "step" && $2 == "=" {s = $3; f = 1} END {print s}')
-TARGET_STEP=$(gmx_mpi dump -s ${CURR}-${CLI_SUFFIXES[0]}.tpr 2> /dev/null | awk '!has_n && $1 == "nsteps" {n = $3; has_n = 1} !has_i && ($1 == "init-step" || $1 == "init_step") {i = $3; has_i = 1} END {if (has_n) print i + n}')
+INIT_STEP=$(gmx_tpr_param ${CURR}-${CLI_SUFFIXES[0]}.tpr init-step init_step)
+NSTEPS=$(gmx_tpr_param ${CURR}-${CLI_SUFFIXES[0]}.tpr nsteps)
+if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
+    START_STEP="${INIT_STEP}"
+else
+    START_STEP=$(gmx_cpt_step ${CURR}-${CLI_SUFFIXES[0]}.cpt)
+fi
+LAST_STEP=$(gmx_cpt_step ${NEXT}-${CLI_SUFFIXES[0]}.cpt)
 
-if [[ -z "${LAST_STEP}" || -z "${TARGET_STEP}" ]]; then
-    echo "[QQ_FLEX_RE]    ERROR    Could not determine the last step (${NEXT}-${CLI_SUFFIXES[0]}.cpt) or the target step (${CURR}-${CLI_SUFFIXES[0]}.tpr)." >&2
+if [[ -z "${INIT_STEP}" || -z "${NSTEPS}" || -z "${START_STEP}" || -z "${LAST_STEP}" ]]; then
+    echo "[QQ_FLEX_RE]    ERROR    Could not read the simulation steps from ${CURR}-${CLI_SUFFIXES[0]}.tpr and the checkpoint files." >&2
     exit 1
 fi
+TARGET_STEP=$(( INIT_STEP + NSTEPS ))
 
-echo "[QQ_FLEX_RE]    INFO    Last step: ${LAST_STEP} and target step: ${TARGET_STEP}"
+echo "[QQ_FLEX_RE]    INFO    Start step: ${START_STEP}, last step: ${LAST_STEP}, target step: ${TARGET_STEP}."
 if [[ "${LAST_STEP}" -ge "${TARGET_STEP}" ]]; then
     # signal to qq that the job should not be resubmitted
     exit "${QQ_NO_RESUBMIT}"
+fi
+
+# stop if this cycle made no progress, otherwise the job would keep resubmitting itself
+if [[ "${LAST_STEP}" -le "${START_STEP}" ]]; then
+    echo "[QQ_FLEX_RE]    ERROR    The simulation made no progress in this cycle (stuck at step ${LAST_STEP}). Not resubmitting." >&2
+    exit 1
 fi

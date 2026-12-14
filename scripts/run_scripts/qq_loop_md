@@ -2,7 +2,7 @@
 ########################################
 #     Script for running Gromacs       #
 #        fixed length loop jobs        #
-#         script version: 0.14         #
+#         script version: 1.0.0        #
 #     requires qq version: >=0.13      #
 #      support: ladmeb@gmail.com       #
 ########################################
@@ -15,6 +15,9 @@
 # strict error handling
 set -euo pipefail
 set -o errtrace
+
+# report the command that failed; output already written by the command is kept
+trap 'echo "[QQ_LOOP_MD]    ERROR    Command \"${BASH_COMMAND}\" failed with exit code $? (line ${LINENO})." >&2' ERR
 
 # if glob does not match anything, produce zero iterations
 shopt -s nullglob
@@ -48,11 +51,11 @@ MPI=""
 NTOMP=""
 
 # load gromacs module
-# Infinity example
-module add gromacs:2021.4-plumed
-
 # Metamodules example
-# metamodule add gromacs/2024.3-cuda
+metamodule add gromacs/2025.4-cuda
+
+# Infinity example
+# module add gromacs:2021.4-plumed
 
 # Karolina module example
 # ml GROMACS/2021.4-fosscuda-2020b-PLUMED-2.7.3
@@ -60,6 +63,28 @@ module add gromacs:2021.4-plumed
 ########################################
 #          Execution section           #
 ########################################
+
+# print the value of a parameter from an mdp file (empty if the parameter is not set)
+# comments are ignored and '-' and '_' in parameter names are treated as equivalent
+# usage: mdp_param FILE NAME
+mdp_param() {
+    awk -v key="$2" '
+    { sub(/;.*/, "") }
+    index($0, "=") > 0 {
+        k = tolower(substr($0, 1, index($0, "=") - 1)); gsub(/[ \t]/, "", k); gsub(/_/, "-", k)
+        if (k == key) { v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v) }
+    }
+    END { print v }
+    ' "$1"
+}
+
+# print the value of a parameter stored in a tpr file (empty if it cannot be read)
+# usage: gmx_tpr_param FILE NAME [ALTERNATIVE_NAME]
+gmx_tpr_param() {
+    # awk must read the whole output: exiting early would make gmx fail with SIGPIPE
+    { gmx_mpi dump -s "$1" 2> /dev/null || true; } \
+    | awk -v a="$2" -v b="${3:-$2}" '!f && ($1 == a || $1 == b) && $2 == "=" {v = $3; f = 1} END {print v}'
+}
 
 # set MPI ranks
 if [[ -z "${MPI}" ]]; then
@@ -137,7 +162,6 @@ fi
 PLUMED_FILES=""
 PLUMED_METAD=""
 PLUMED_METAD_LC=""
-PLUMED_OUT=()
 if [[ -n "${PLUMED}" ]]; then
     # obtain the names of all plumed output files
     PLUMED_TMP="$(awk '
@@ -186,8 +210,8 @@ if [[ "${QQ_LOOP_CURRENT}" -eq "${QQ_LOOP_START}" ]]; then
 
     # automatically determine maxwarn based on generating velocities
     if [[ -z "${MAXWARN}" ]]; then
-        GEN_VEL="$(awk 'BEGIN {i = 0} /gen[-_]vel/ {if (toupper($3) == "YES") i = 1} END {print i}' "${MDP}")"
-        if [[ "${GEN_VEL}" -eq 0 ]]; then MAXWARN=0; else MAXWARN=1; fi
+        GEN_VEL="$(mdp_param "${MDP}" gen-vel)"
+        if [[ "${GEN_VEL^^}" == "YES" ]]; then MAXWARN=1; else MAXWARN=0; fi
     fi
 
     # compile the tpr file
@@ -247,10 +271,9 @@ for PART in *part*; do
 done
 
 # rename output files from plumed
-for I in ${PLUMED_FILES}; do
-  OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${I}")"
-  mv -- "${I}" "${OUT}"
-  PLUMED_OUT+=("${OUT}")
+for PLUMED_FILE in ${PLUMED_FILES}; do
+  OUT="${CURR}.$(tr '[:upper:]' '[:lower:]' <<< "${PLUMED_FILE}")"
+  mv -- "${PLUMED_FILE}" "${OUT}"
 done
 
 # rename hills files from plumed metadynamics
@@ -259,9 +282,18 @@ if [[ -n "${PLUMED_METAD}" ]]; then
   mv -- "${PLUMED_METAD}" "${PLUMED_HILL}"
 fi
 
-# extend the simulation
-EXTEND="$(awk 'BEGIN {dt = 0.001; nsteps = 0} /nsteps/ {nsteps = $3} /dt/ {dt = $3} END {ext = nsteps * dt; if (!ext) {exit 2} else {print ext}}' "${MDP}")"
-gmx_mpi convert-tpr -s "${CURR}.tpr" -extend "${EXTEND}" -o "${NEXT}.tpr" -quiet
+# extend the simulation by the number of steps set in the mdp file
+CYCLE_STEPS="$(mdp_param "${MDP}" nsteps)"
+TPR_STEPS="$(gmx_tpr_param "${CURR}.tpr" nsteps)"
+if ! [[ "${CYCLE_STEPS}" =~ ^[0-9]+$ && "${CYCLE_STEPS}" -gt 0 ]]; then
+    echo "[QQ_LOOP_MD]    ERROR    Could not read a positive 'nsteps' from ${MDP} (got '${CYCLE_STEPS}')." >&2
+    exit 1
+fi
+if ! [[ "${TPR_STEPS}" =~ ^[0-9]+$ ]]; then
+    echo "[QQ_LOOP_MD]    ERROR    Could not read 'nsteps' from ${CURR}.tpr." >&2
+    exit 1
+fi
+gmx_mpi convert-tpr -s "${CURR}.tpr" -nsteps "$(( TPR_STEPS + CYCLE_STEPS ))" -o "${NEXT}.tpr" -quiet
 
 # remove the unneeded and unarchived _prev files
 rm -f -- *_prev*
