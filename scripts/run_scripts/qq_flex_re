@@ -2,7 +2,7 @@
 ########################################
 #     Script for running Gromacs       #
 #   flexible-length replica exchange   #
-#         script version: 0.10          #
+#         script version: 0.11          #
 #     requires qq version: >=0.13      #
 #      support: ladmeb@gmail.com       #
 ########################################
@@ -351,8 +351,17 @@ for ((I=0; I<${#CLIENTS[@]}; I++)); do
 done
 
 # extend the simulation
-LAST_STEP=$(awk '$1 ~ /step$/ {step = $2} END {print step}' $(ls -tr1 *.err | tail -1) | sed 's/[^0-9]*//g')
-TARGET_STEP=$(gmx_mpi dump -s ${CURR}-${CLI_SUFFIXES[0]}.tpr 2> /dev/null | awk '/nsteps/ {print $3}')
+# the last step is read from the checkpoint written at the end of this run;
+# the target step is init-step + nsteps from the tpr file
+# all clients run in lockstep, so checking the first one is sufficient
+# (awk must read the whole output: exiting early would make gmx fail with SIGPIPE)
+LAST_STEP=$(gmx_mpi dump -cp ${NEXT}-${CLI_SUFFIXES[0]}.cpt 2> /dev/null | awk '!f && $1 == "step" && $2 == "=" {s = $3; f = 1} END {print s}')
+TARGET_STEP=$(gmx_mpi dump -s ${CURR}-${CLI_SUFFIXES[0]}.tpr 2> /dev/null | awk '!has_n && $1 == "nsteps" {n = $3; has_n = 1} !has_i && ($1 == "init-step" || $1 == "init_step") {i = $3; has_i = 1} END {if (has_n) print i + n}')
+
+if [[ -z "${LAST_STEP}" || -z "${TARGET_STEP}" ]]; then
+    echo "[QQ_FLEX_RE]    ERROR    Could not determine the last step (${NEXT}-${CLI_SUFFIXES[0]}.cpt) or the target step (${CURR}-${CLI_SUFFIXES[0]}.tpr)." >&2
+    exit 1
+fi
 
 echo "[QQ_FLEX_RE]    INFO    Last step: ${LAST_STEP} and target step: ${TARGET_STEP}"
 if [[ "${LAST_STEP}" -ge "${TARGET_STEP}" ]]; then
