@@ -239,6 +239,17 @@ def test_submission_timeout(sim, script):
         _submit(script, Resources(ncpus=1, mem="1gb"))
 
 
+@pytest.mark.parametrize("remote_host", [None, "cn1.qqsim"])
+def test_submission_that_timed_out_submits_no_job_later(sim, script, remote_host):
+    sim.hang("sbatch", CFG.timeouts.submit + 1)
+
+    with pytest.raises(QQError, match=f"timed out after {CFG.timeouts.submit} seconds"):
+        _submit(script, Resources(ncpus=1, mem="1gb"), remote_host=remote_host)
+    sim.wait_for_commands()
+
+    assert sim.jobs() == []
+
+
 def test_job_kill_cancels_the_job(sim, sbatch):
     job_id = sbatch("wait.sh")
     sim.wait_for_barrier("wait")

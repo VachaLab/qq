@@ -16,7 +16,7 @@ from qq_lib.batch.pbs.node import PBSNode
 from qq_lib.batch.pbs.queue import PBSQueue
 from qq_lib.core.logger import get_logger
 lazy from qq_lib.batch.pbs.common import parse_multi_pbs_dump_to_dictionaries
-lazy from qq_lib.core.common import equals_normalized, run_with_timeout
+lazy from qq_lib.core.common import equals_normalized
 lazy from qq_lib.core.config import CFG
 lazy from qq_lib.core.error import QQError
 lazy from qq_lib.core.logical_paths import logical_resolve
@@ -121,27 +121,7 @@ class PBS(BatchInterface[PBSJob, PBSQueue, PBSNode]):
         logger.debug(command)
 
         try:
-            if not remote_host:
-                # submit the script from the current host
-                result = run_with_timeout(["bash"], CFG.timeouts.submit, input=command)
-            else:
-                # submit the script from the remote host
-                logger.debug(
-                    f"Navigating to '{remote_host}' to execute the submission command '{command}'."
-                )
-                result = run_with_timeout(
-                    [
-                        "ssh",
-                        "-o PasswordAuthentication=no",
-                        "-o GSSAPIAuthentication=yes",
-                        "-o StrictHostKeyChecking=no",  # allow unknown hosts
-                        f"-o ConnectTimeout={CFG.timeouts.ssh}",
-                        "-q",  # suppress some SSH messages
-                        remote_host,
-                        command,
-                    ],
-                    CFG.timeouts.submit,
-                )
+            result = cls._run_submit_command(command, remote_host)
         except subprocess.TimeoutExpired as e:
             raise QQError(
                 f"Submission of script '{script!s}' timed out after {CFG.timeouts.submit} seconds. "

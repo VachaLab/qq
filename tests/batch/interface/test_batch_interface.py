@@ -1,6 +1,8 @@
 # Released under MIT License.
 # Copyright (c) 2025-2026 Ladislav Bartos and Robert Vacha Lab
 
+import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from qq_lib.batch.pbs import PBS, PBSJob
 from qq_lib.batch.slurm import Slurm
 from qq_lib.batch.slurmit4i import SlurmIT4I
 from qq_lib.batch.slurmlumi import SlurmLumi
+from qq_lib.core.config import CFG
 from qq_lib.core.error import QQError
 from qq_lib.properties.resources import Resources
 
@@ -121,3 +124,36 @@ def test_jobs_are_sorted_by_their_ids_by_default():
     BatchInterface.sort_jobs(jobs)
 
     assert [job.get_id() for job in jobs] == ["10.a", "2.a", "9.a"]
+
+
+@pytest.mark.usefixtures("sim")
+@pytest.mark.parametrize("remote_host", [None, "node1.qqsim"])
+def test_submit_command_output_and_exit_code_are_returned(remote_host):
+    result = PBS._run_submit_command(
+        "echo 1.pbs; echo warning >&2; exit 3", remote_host
+    )
+
+    assert (result.returncode, result.stdout, result.stderr) == (
+        3,
+        "1.pbs\n",
+        "warning\n",
+    )
+
+
+@pytest.mark.usefixtures("sim")
+@pytest.mark.parametrize(
+    "command",
+    ["sleep 30", "trap '' TERM; sleep 30"],
+    ids=["terminated", "killed"],
+)
+def test_remote_submit_command_is_stopped_on_the_remote_host(command):
+    start = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        PBS._run_submit_command(command, "node1.qqsim")
+
+    # stopped by the remote host, before the local timeout would expire
+    assert (
+        time.monotonic() - start
+        < CFG.timeouts.submit + CFG.timeouts.submit_kill + CFG.timeouts.ssh
+    )

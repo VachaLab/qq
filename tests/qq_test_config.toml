@@ -10,6 +10,7 @@
 ssh = 5
 rsync = 2
 submit = 2
+submit_kill = 1
 
 [runner]
 # a job may start before qq submit has written its info file, which qq run then retries

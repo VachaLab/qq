@@ -379,6 +379,18 @@ class Simulator:
             ),
         )
 
+    def wait_for_commands(self, timeout: float = 10) -> None:
+        """Wait until every invocation of a simulated command so far has finished, including delayed ones."""
+        core = self.core
+        core.wait_until(
+            lambda: all(c.finished for c in core.commands),
+            timeout,
+            lambda: (
+                "commands still running: "
+                + ", ".join(c.name for c in core.commands if not c.finished)
+            ),
+        )
+
     def wait_for_barrier(self, name: str, timeout: float = 10) -> None:
         """Wait until a job waits at the barrier `name`."""
         core = self.core
@@ -422,9 +434,16 @@ class Simulator:
         """Forget the planned failures and delays of a command (or of all commands)."""
         self.core.clear_failures(command)
 
-    def hang(self, command: str, seconds: float, times: int = 1) -> None:
-        """Delay the next `times` invocations of a simulated command by `seconds`."""
-        self.core.add_failure(command, times, None, "", seconds)
+    def hang(
+        self, command: str, seconds: float, times: int = 1, match: str | None = None
+    ) -> None:
+        """
+        Delay the next `times` invocations of a simulated command by `seconds`.
+
+        A delayed invocation whose client is killed before the delay ends has no effect.
+        With `match`, only invocations whose arguments contain that text are delayed.
+        """
+        self.core.add_failure(command, times, None, "", seconds, match)
 
     def set_node_state(self, node: str, state: str, kill_jobs: bool = False) -> None:
         """Set the PBS state of a node ("free", "down", "offline")."""

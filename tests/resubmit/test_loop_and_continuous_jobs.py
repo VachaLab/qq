@@ -280,7 +280,7 @@ def test_resubmission_falls_back_to_the_next_host(sim, qq, job_dir):
     assert len(sim.jobs()) == 2
     qq_out = (job_dir / "storage" / "job0001.qqout").read_text()
     assert "Failed resubmission from host 'frontend.qqsim'" in qq_out
-    hosts = [argv[-2] for argv in sim.calls("ssh") if argv[-1].startswith("qsub")]
+    hosts = [argv[-2] for argv in sim.calls("ssh") if "qsub " in argv[-1]]
     assert hosts[0] == "frontend.qqsim"
     assert hosts[-1] == info(job_dir, "job+0002").info.input_machine
 

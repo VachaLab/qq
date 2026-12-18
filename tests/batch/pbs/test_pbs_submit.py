@@ -8,6 +8,7 @@ import pytest
 from qqsim import default_pbs_cluster
 
 from qq_lib.batch.pbs import PBS
+from qq_lib.core.config import CFG
 from qq_lib.core.error import QQError
 from qq_lib.properties.depend import Depend
 from qq_lib.properties.resources import Resources
@@ -452,6 +453,17 @@ def test_submission_that_does_not_finish_in_time_fails(sim, script):
 
     with pytest.raises(QQError, match="timed out after 2 seconds"):
         _submit(script, Resources())
+
+
+@pytest.mark.parametrize("remote_host", [None, "node1.qqsim"])
+def test_submission_that_timed_out_submits_no_job_later(sim, script, remote_host):
+    sim.hang("qsub", CFG.timeouts.submit + 1)
+
+    with pytest.raises(QQError, match="timed out after 2 seconds"):
+        _submit(script, Resources(), remote_host=remote_host)
+    sim.wait_for_commands()
+
+    assert sim.jobs() == []
 
 
 @pytest.mark.parametrize(("force", "exit_status"), [(False, 256 + 15), (True, 256 + 9)])

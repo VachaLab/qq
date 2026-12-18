@@ -93,6 +93,9 @@ class TimeoutSettings:
     rsync: int = 600
     # Timeout for job submission in seconds.
     submit: int = 120
+    # Time in seconds between terminating a remote job submission that timed out
+    # and killing it, if it is still running.
+    submit_kill: int = 5
 
 
 @dataclass(frozen=True)

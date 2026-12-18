@@ -7,6 +7,8 @@ The socket server of the simulator and the dispatch of command invocations.
 
 import contextlib
 import json
+import select
+import socket
 import socketserver
 import threading
 import time
@@ -44,15 +46,39 @@ def flavor(kind: str) -> Flavor:
 
 
 def dispatch(
-    core: Core, handlers: dict[str, Callable[[Core, Request], Response]], req: Request
+    core: Core,
+    handlers: dict[str, Callable[[Core, Request], Response]],
+    req: Request,
+    client_gone: Callable[[], bool] | None = None,
 ) -> Response:
-    """Run one simulated command, applying planned failures first."""
+    """
+    Run one simulated command, applying planned failures first.
+
+    `client_gone` tells whether the process that invoked the command has disconnected.
+    A delayed command whose client is gone when the delay ends is dropped, like a command
+    that was killed before it reached the batch system.
+    """
     record = CommandRecord(
         req.name, list(req.argv), req.cwd, dict(req.env), time.time()
     )
     with core.lock:
         core.commands.append(record)
 
+    try:
+        return _dispatch(core, handlers, req, record, client_gone)
+    finally:
+        with core.lock:
+            record.finished = True
+            core.changed.notify_all()
+
+
+def _dispatch(
+    core: Core,
+    handlers: dict[str, Callable[[Core, Request], Response]],
+    req: Request,
+    record: CommandRecord,
+    client_gone: Callable[[], bool] | None,
+) -> Response:
     if (failure := core.take_failure(req.name, req.argv)) is not None:
         if failure.delay:
             core.interruptible_sleep(failure.delay)
@@ -60,6 +86,13 @@ def dispatch(
                 # the simulator stopped during the delay; do not act on a stopped simulator
                 response = Response()
                 response.err(f"{req.name}: the simulated batch system was stopped", 1)
+                return response
+            if client_gone is not None and client_gone():
+                # the client was killed during the delay, e.g. after a timeout
+                record.dropped = True
+                response = Response()
+                response.err(f"{req.name}: the client is gone", 1)
+                record.exit_code = response.code
                 return response
         if failure.exit_code is not None:
             response = Response()
@@ -136,8 +169,20 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             request = Request(
                 name=data["name"], argv=data["argv"], cwd=data["cwd"], env=data["env"]
             )
-            reply = dispatch(server.core, server.handlers, request).to_json()
+            reply = dispatch(
+                server.core, server.handlers, request, self._client_gone
+            ).to_json()
         # the client may be gone by now, e.g. a job script killed by `qdel` while waiting
         # at a barrier, or a command that timed out; its reply is then simply dropped
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             self.wfile.write(json.dumps(reply).encode() + b"\n")
+
+    def _client_gone(self) -> bool:
+        # the client sends nothing after its request, so a readable connection means it was closed
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        if not readable:
+            return False
+        try:
+            return not self.connection.recv(1, socket.MSG_PEEK)
+        except ConnectionResetError:
+            return True

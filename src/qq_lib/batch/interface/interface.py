@@ -12,7 +12,7 @@ lazy import subprocess
 lazy from pathlib import Path
 
 from qq_lib.core.logger import get_logger
-lazy from qq_lib.core.common import convert_absolute_to_relative
+lazy from qq_lib.core.common import convert_absolute_to_relative, run_with_timeout
 lazy from qq_lib.core.config import CFG
 lazy from qq_lib.core.error import QQError
 lazy from qq_lib.core.logical_paths import logical_resolve
@@ -1354,3 +1354,62 @@ class BatchInterface[
             raise QQError(
                 f"Could not rsync files between '{src}' and '{dest}': {result.stderr.strip()}"
             )
+
+    @classmethod
+    def _run_submit_command(
+        cls, command: str, remote_host: str | None
+    ) -> subprocess.CompletedProcess[str]:
+        """
+        Run a job submission command on the current host or on a remote host.
+
+        On a remote host, the command is limited by `timeout` on that host, so it does not
+        keep running and submit the job later after qq has stopped waiting for it.
+        Killing the local ssh client would not stop it.
+
+        This is an internal method of `BatchInterface`; you typically should not override it.
+
+        Args:
+            command: The submission command to run in bash.
+            remote_host: Host to run the command on, or None to run it on the current host.
+
+        Returns:
+            The finished command with captured output.
+
+        Raises:
+            subprocess.TimeoutExpired: If the command does not finish
+                within `CFG.timeouts.submit` seconds.
+        """
+        if not remote_host:
+            return run_with_timeout(["bash"], CFG.timeouts.submit, input=command)
+
+        logger.debug(
+            f"Navigating to '{remote_host}' to execute the submission command '{command}'."
+        )
+        # `; exit $?` keeps the remote shell from replacing itself with `timeout`,
+        # so the exit code is reported even if `timeout` has to kill itself with SIGKILL
+        remote_command = (
+            f"timeout -k {CFG.timeouts.submit_kill} {CFG.timeouts.submit} "
+            f"bash -c {shlex.quote(command)}; exit $?"
+        )
+        result = run_with_timeout(
+            [
+                "ssh",
+                "-o PasswordAuthentication=no",
+                "-o GSSAPIAuthentication=yes",
+                "-o StrictHostKeyChecking=no",  # allow unknown hosts
+                f"-o ConnectTimeout={CFG.timeouts.ssh}",
+                "-q",  # suppress some SSH messages
+                remote_host,
+                remote_command,
+            ],
+            # the remote host stops the command first, unless connecting takes too long
+            CFG.timeouts.submit + CFG.timeouts.submit_kill + CFG.timeouts.ssh,
+        )
+
+        # 124: the command was terminated by `timeout`; 137: it had to be killed
+        if result.returncode in (124, 137):
+            raise subprocess.TimeoutExpired(
+                remote_command, CFG.timeouts.submit, result.stdout, result.stderr
+            )
+
+        return result

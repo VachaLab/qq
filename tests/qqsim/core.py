@@ -209,6 +209,10 @@ class CommandRecord:
     env: dict[str, str]
     time: float
     exit_code: int | None = None
+    # the command was delayed and its client was gone when the delay ended,
+    # so it had no effect
+    dropped: bool = False
+    finished: bool = False
 
 
 @dataclass

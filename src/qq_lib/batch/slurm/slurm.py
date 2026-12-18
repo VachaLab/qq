@@ -11,7 +11,6 @@ lazy from concurrent.futures import ThreadPoolExecutor, as_completed
 from qq_lib.batch.interface import BatchInterface
 from qq_lib.core.logger import get_logger
 lazy from qq_lib.batch.pbs.pbs import PBS
-lazy from qq_lib.core.common import run_with_timeout
 lazy from qq_lib.core.config import CFG
 lazy from qq_lib.core.error import QQError
 lazy from qq_lib.properties.depend import Depend
@@ -84,28 +83,11 @@ class Slurm(BatchInterface[SlurmJob, SlurmQueue, SlurmNode]):
             res, queue, script.parent, str(script), job_name, depend, env_vars, account
         )
 
+        if not remote_host:
+            logger.debug(f"Submitting job using '{command}'.")
+
         try:
-            if not remote_host:
-                logger.debug(f"Submitting job using '{command}'.")
-                result = run_with_timeout(["bash"], CFG.timeouts.submit, input=command)
-            else:
-                # submit the script from the remote host
-                logger.debug(
-                    f"Navigating to '{remote_host}' to execute the submission command '{command}'."
-                )
-                result = run_with_timeout(
-                    [
-                        "ssh",
-                        "-o PasswordAuthentication=no",
-                        "-o GSSAPIAuthentication=yes",
-                        "-o StrictHostKeyChecking=no",  # allow unknown hosts
-                        f"-o ConnectTimeout={CFG.timeouts.ssh}",
-                        "-q",  # suppress some SSH messages
-                        remote_host,
-                        command,
-                    ],
-                    CFG.timeouts.submit,
-                )
+            result = cls._run_submit_command(command, remote_host)
         except subprocess.TimeoutExpired as e:
             raise QQError(
                 f"Submission of script '{script!s}' timed out after {CFG.timeouts.submit} seconds. "

@@ -1,3 +1,9 @@
+## Version 0.15.2
+
+### Bug fixes
+
+- A remote job submission that timed out no longer keeps running and submits the job later. This could make a loop or continuous job submit its next cycle more than once.
+
 ## Version 0.15.1
 
 - qq is now installed into `~/.qq/versions/<version>` and used through the link `~/.qq/current` instead of the directory `~/.qq/qq`. If you run qq or the qq scripts using their full path (e.g. in a cron job), use `~/.qq/current` instead. `~/.qq/qq` is removed by a later update of qq, at the earliest 35 days after updating to this version.

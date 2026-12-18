@@ -3,6 +3,7 @@
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 from dataclasses import replace
@@ -114,6 +115,31 @@ def test_ssh_fails_for_unreachable_hosts(sim, tmp_path, host):
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize(("options", "survives"), [([], True), (["-t"], False)])
+def test_ssh_command_keeps_running_after_the_client_is_killed_only_without_terminal(
+    sim, tmp_path, options, survives
+):
+    client = subprocess.Popen(
+        ["ssh", *options, "node1.qqsim", "qqsim-barrier remote && qqsim-barrier done"],
+        cwd=tmp_path,
+        env=sim.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        process_group=0,
+    )
+    sim.wait_for_barrier("remote")
+
+    os.killpg(client.pid, signal.SIGKILL)
+    client.wait()
+    sim.open_barrier("remote")
+
+    if survives:
+        sim.wait_for_barrier("done")
+        sim.open_barrier("done")
+    sim.wait_for_commands()
+    assert (["done"] in sim.calls("qqsim-barrier")) == survives
+
+
 def test_rsync_works_through_ssh(sim, tmp_path):
     source = tmp_path / "source"
     source.mkdir()
@@ -176,11 +202,43 @@ def test_planned_failure_of_matching_invocations_only(sim, job_dir):
     assert (first.returncode, second.returncode, again.returncode) == (0, 1, 0)
 
 
-def test_hanging_command_is_delayed_and_then_runs(sim, job_dir):
+def test_hanging_command_is_delayed(sim, job_dir):
     sim.hang("qsub", 5)
 
     with pytest.raises(subprocess.TimeoutExpired):
         sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir, timeout=0.3)
+
+
+def test_delayed_command_runs_if_its_client_waits(sim, job_dir):
+    sim.hang("qsub", 0.3)
+
+    result = sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir)
+
+    assert result.stdout == "1.pbs1.qqsim\n"
+    assert len(sim.jobs()) == 1
+
+
+def test_delayed_command_has_no_effect_if_its_client_is_killed(sim, job_dir):
+    sim.hang("qsub", 1)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir, timeout=0.3)
+    sim.wait_for_commands()
+
+    assert sim.jobs() == []
+    assert sim.commands[0].dropped
+
+
+def test_only_matching_invocations_are_delayed(sim, job_dir):
+    sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir)
+    sim.run(["qsub", "-q", "cpu", "ok.sh"], cwd=job_dir)
+    sim.hang("qstat", 5, match="2.pbs1")
+
+    first = sim.run(["qstat", "-fxw", "1.pbs1.qqsim"], cwd=job_dir, timeout=3)
+    with pytest.raises(subprocess.TimeoutExpired):
+        sim.run(["qstat", "-fxw", "2.pbs1.qqsim"], cwd=job_dir, timeout=0.3)
+
+    assert first.returncode == 0
 
 
 def test_commands_are_recorded(sim, job_dir):

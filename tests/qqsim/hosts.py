@@ -4,8 +4,10 @@
 """
 Emulation of host-level tools: `ssh`, `df -l` and the `qqsim-barrier` helper for job scripts.
 
-`ssh` never connects anywhere. For a host the simulator knows, the client replaces itself
-with a local `bash` running the remote command, so streaming tools like rsync work through it.
+`ssh` never connects anywhere. For a host the simulator knows, the client starts a local
+`bash` running the remote command, so streaming tools like rsync work through it. Like a
+command started by sshd without a terminal (no `-t`), it runs in its own session and keeps
+running if the client is killed.
 """
 
 from pathlib import Path
@@ -73,8 +75,10 @@ def ssh(core: Core, req: Request) -> Response:
     response.exec_cwd = home
     response.exec_env = {"QQSIM_HOST": host}
     if args:
-        # ssh joins the remote command with spaces and runs it in the user's shell
+        # ssh joins the remote command with spaces and runs it in the user's shell;
+        # without a terminal, the remote command keeps running if the client is killed
         response.exec_argv = ["bash", "-c", " ".join(args)]
+        response.exec_new_session = not tty
     else:
         response.exec_argv = ["bash", "-l"] if tty else ["bash"]
     return response

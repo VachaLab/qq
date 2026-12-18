@@ -36,6 +36,9 @@ class Response:
     exec_argv: list[str] | None = None
     exec_env: dict[str, str] = field(default_factory=dict)
     exec_cwd: str | None = None
+    # if True, the command is started in a new session instead of replacing the client,
+    # so killing the client (and its process group) does not kill the command
+    exec_new_session: bool = False
 
     def out(self, text: str) -> None:
         self.output.append(("out", text))
@@ -60,4 +63,5 @@ class Response:
             "exec": self.exec_argv,
             "exec_env": self.exec_env,
             "exec_cwd": self.exec_cwd,
+            "exec_new_session": self.exec_new_session,
         }

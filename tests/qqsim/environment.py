@@ -37,6 +37,7 @@ REQUIRED_TOOLS = (
     "uniq",
     "id",
     "sleep",
+    "timeout",
 )
 
 # real programs linked if they are available, for use in job scripts
@@ -122,6 +123,21 @@ def cwd():
         return os.environ.get("PWD", "/")
 
 
+def run_in_new_session(argv):
+    # like a command started by sshd, the command is not in the process group of the client
+    # and keeps running if the client is killed
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setsid()
+            os.execvp(argv[0], argv)
+        except OSError:
+            os._exit(127)
+    _, status = os.waitpid(pid, 0)
+    # ssh exits with 255 if the remote command was killed by a signal
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 255
+
+
 def main():
     name = os.path.basename(sys.argv[0])
     request = {{
@@ -150,6 +166,8 @@ def main():
         os.environ.update(reply.get("exec_env") or {{}})
         if reply.get("exec_cwd"):
             os.chdir(reply["exec_cwd"])
+        if reply.get("exec_new_session"):
+            sys.exit(run_in_new_session(reply["exec"]))
         os.execvp(reply["exec"][0], reply["exec"])
     sys.exit(reply["code"])
 

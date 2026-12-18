@@ -13,6 +13,8 @@ import socket
 
 import pytest
 
+from qq_lib.core.config import CFG
+
 pytestmark = pytest.mark.e2e
 
 # a host of each simulated cluster from which jobs can be submitted
@@ -59,6 +61,22 @@ def test_job_is_resubmitted_from_the_first_reachable_host(
     sim.wait_until_idle()
 
     assert [job.submit_host for job in sim.jobs()] == [socket.getfqdn(), host]
+    assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
+
+
+def test_job_is_resubmitted_only_once_after_a_submission_timed_out(
+    sim, cluster, qq, script, job_dir
+):
+    host = HOSTS[cluster.kind]
+    script(job_dir, "", "job-type loop", "loop-end 2", f"resubmit-from {host}")
+    # the first attempt to submit the second cycle does not finish in time, so qq tries again
+    sim.hang(cluster.submit_command, CFG.timeouts.submit + 1, match="+0002")
+
+    qq("submit", "job.sh", cwd=job_dir)
+    sim.wait_until_idle()
+    sim.wait_for_commands()
+
+    assert [job.name for job in sim.jobs()] == ["job+0001.sh", "job+0002.sh"]
     assert list(qq("info", "--brief", cwd=job_dir).states().values()) == ["finished"]
 
 
